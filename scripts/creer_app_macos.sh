@@ -68,6 +68,13 @@ osacompile -s -o "$APP" "$TMP/app.applescript"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string fr.gestionlocative.app" "$APP/Contents/Info.plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier fr.gestionlocative.app" "$APP/Contents/Info.plist"
 
+# Icône (générée par scripts/generer_icone.py)
+if [ -f "$PROJET/scripts/GestionLocative.icns" ]; then
+  cp "$PROJET/scripts/GestionLocative.icns" "$APP/Contents/Resources/applet.icns"
+  rm -f "$APP/Contents/Resources/Assets.car"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$APP/Contents/Info.plist" 2>/dev/null || true
+fi
+
 # Re-signature locale (Info.plist modifié après compilation)
 codesign --force --sign - "$APP" >/dev/null 2>&1 || true
 

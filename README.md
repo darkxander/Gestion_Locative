@@ -34,6 +34,8 @@ Cela crée **« Gestion Locative.app »** dans `~/Applications` (glissez-la dans
 
 L'app utilise le code du clone : après un `git pull`, elle tourne directement sur la nouvelle version.
 Journal : `~/Library/Logs/GestionLocative.log`.
+L'icône (`scripts/GestionLocative.icns`) se régénère avec
+`uv run --with pillow python scripts/generer_icone.py`.
 
 ## 🛠 Développement
 
