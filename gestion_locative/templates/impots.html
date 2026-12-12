@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}Aide à la déclaration {{ annee }} - Gestion Locative{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="page-title mb-0"><i class="bi bi-receipt"></i> Aide à la déclaration des revenus {{ annee }}</h1>
+    <form method="GET">
+        <select name="annee" class="form-select" onchange="this.form.submit()">
+            {% for a in annees %}<option value="{{ a }}" {{ 'selected' if a == annee }}>Revenus {{ a }}</option>{% endfor %}
+        </select>
+    </form>
+</div>
+
+<div class="alert alert-warning">
+    <i class="bi bi-exclamation-triangle-fill"></i>
+    <strong>Ceci n'est pas une attestation fiscale.</strong> C'est une simple aide calculée à partir des paiements saisis dans l'application.
+    Vérifiez les montants, votre régime et les numéros de cases dans la notice de l'année sur
+    <a href="https://www.impots.gouv.fr" target="_blank" rel="noopener">impots.gouv.fr</a> avant de déclarer.
+</div>
+
+{% if en_periode %}
+<div class="alert alert-info">
+    <i class="bi bi-calendar-event"></i> La déclaration des revenus {{ annee }} se fait au printemps {{ annee + 1 }}
+    (date limite entre fin mai et début juin selon votre département).
+</div>
+{% endif %}
+
+{% if not synthese.lignes %}
+<div class="card"><div class="card-body text-center text-muted py-5">Aucun paiement encaissé en {{ annee }}.</div></div>
+{% else %}
+
+<div class="card mb-4">
+    <div class="card-header"><i class="bi bi-table"></i> Sommes encaissées en {{ annee }} (selon la date de paiement)</div>
+    <div class="card-body">
+        <table class="table table-sm align-middle">
+            <thead>
+                <tr>
+                    <th>Bien</th><th>Location</th>
+                    <th class="text-end">Loyers encaissés (CC)</th>
+                    <th class="text-end">dont provisions charges*</th>
+                    <th class="text-end">Loyers hors charges*</th>
+                    <th class="text-end">Autres remboursements (TEOM, eau…)</th>
+                </tr>
+            </thead>
+            <tbody>
+            {% for l in synthese.lignes %}
+                <tr>
+                    <td><a href="{{ url_for('detail_bien', id=l.bien.id) }}">{{ l.bien.nom }}</a></td>
+                    <td>{{ 'Meublée' if l.bien.meuble else 'Vide' }}{{ ' (local commercial)' if l.bien.type_bien == 'local_commercial' }}</td>
+                    <td class="text-end">{{ l.loyers_cc|montant }} €</td>
+                    <td class="text-end">{{ l.charges|montant }} €</td>
+                    <td class="text-end"><strong>{{ l.loyers_hc|montant }} €</strong></td>
+                    <td class="text-end">{{ l.remboursements|montant }} €</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <small class="text-muted">* Estimation : la part « charges » de chaque loyer est calculée au prorata de la provision prévue pour le terme.
+        Modifiez « Vide / Meublée » dans la fiche de chaque bien.</small>
+    </div>
+</div>
+
+<div class="row">
+    {% if synthese.nus %}
+    <div class="col-lg-6 mb-4">
+        <div class="card h-100 border-primary">
+            <div class="card-header bg-primary text-white"><i class="bi bi-house"></i> Locations vides : revenus fonciers</div>
+            <div class="card-body">
+                <p class="fs-5 mb-2">Loyers bruts hors charges : <strong>{{ synthese.foncier|montant }} €</strong></p>
+                {% if synthese.micro_foncier %}
+                <h6>Régime micro-foncier (total ≤ {{ seuil_foncier|montant }} €)</h6>
+                <table class="table table-bordered table-sm">
+                    <tr><th>Déclaration n° 2042</th><th>Case</th><th class="text-end">Montant à reporter</th></tr>
+                    <tr><td>Revenus fonciers — régime micro-foncier</td><td><strong>4BE</strong></td><td class="text-end"><strong>{{ synthese.foncier|round(0)|int }} €</strong></td></tr>
+                </table>
+                <p class="small text-muted mb-2">L'abattement de 30 % (≈ {{ synthese.abattement_foncier|montant }} €) est appliqué automatiquement par l'administration :
+                ne le déduisez pas vous-même. Les charges remboursées par le locataire (provisions, TEOM…) ne sont pas à déclarer.</p>
+                <p class="small text-muted mb-0">Le régime réel (déclaration n° 2044, résultat reporté en case 4BA, ou 4BB/4BC en cas de déficit)
+                peut être plus intéressant si vos charges (intérêts d'emprunt, travaux, taxe foncière…) dépassent 30 % des loyers ; l'option vaut 3 ans.</p>
+                {% else %}
+                <h6>Régime réel obligatoire (total &gt; {{ seuil_foncier|montant }} €)</h6>
+                <table class="table table-bordered table-sm">
+                    <tr><th>Formulaire</th><th>Ligne / case</th><th class="text-end">Montant</th></tr>
+                    <tr><td>Déclaration n° 2044 — loyers bruts encaissés</td><td><strong>ligne 211</strong></td><td class="text-end"><strong>{{ synthese.foncier|round(0)|int }} €</strong></td></tr>
+                    <tr><td>Déclaration n° 2042 — résultat de la 2044</td><td><strong>4BA</strong> (ou 4BB / 4BC si déficit)</td><td class="text-end">à calculer</td></tr>
+                </table>
+                <p class="small text-muted mb-0">Les charges déductibles (intérêts, travaux, assurance, taxe foncière, frais de gestion…) ne sont pas suivies dans l'application : reportez-les vous-même sur la 2044.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if synthese.meubles %}
+    <div class="col-lg-6 mb-4">
+        <div class="card h-100 border-success">
+            <div class="card-header bg-success text-white"><i class="bi bi-lamp"></i> Locations meublées (LMNP) : BIC</div>
+            <div class="card-body">
+                <p class="fs-5 mb-2">Recettes encaissées : <strong>{{ synthese.bic|montant }} €</strong></p>
+                {% if synthese.micro_bic %}
+                <h6>Régime micro-BIC (recettes ≤ {{ seuil_bic|montant }} €)</h6>
+                <table class="table table-bordered table-sm">
+                    <tr><th>Déclaration n° 2042-C-PRO</th><th>Case</th><th class="text-end">Montant à reporter</th></tr>
+                    <tr><td>Locations meublées non professionnelles — régime micro</td><td><strong>5ND</strong> <small>(5OD pour le déclarant 2)</small></td><td class="text-end"><strong>{{ synthese.bic|round(0)|int }} €</strong></td></tr>
+                </table>
+                <p class="small text-muted mb-0">L'abattement de 50 % (≈ {{ synthese.abattement_bic|montant }} €) est appliqué automatiquement.
+                En meublé, les sommes remboursées par le locataire au titre des charges sont en principe incluses dans les recettes : vérifiez selon votre situation.</p>
+                {% else %}
+                <h6>Régime réel (recettes &gt; {{ seuil_bic|montant }} €)</h6>
+                <p class="small mb-0">Le résultat est établi sur la liasse fiscale (n° 2031) et reporté en case <strong>5NA</strong> (bénéfice) ou <strong>5NY</strong> (déficit)
+                de la déclaration n° 2042-C-PRO. Un expert-comptable est généralement conseillé.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <div class="card-body small text-muted">
+        <i class="bi bi-info-circle"></i> Points d'attention : les seuils s'apprécient sur l'ensemble de vos locations (et de celles de votre foyer fiscal),
+        y compris celles non suivies dans cette application ; certains dispositifs (Pinel, Denormandie, monuments historiques…) excluent le micro-foncier ;
+        un local commercial loué nu relève des revenus fonciers, sauf option pour la TVA ou situation particulière.
+    </div>
+</div>
+{% endif %}
+{% endblock %}

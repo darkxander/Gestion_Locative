@@ -180,6 +180,9 @@
                     <a class="nav-link {% if 'statistiques' in request.endpoint|default('') %}active{% endif %}" href="{{ url_for('statistiques') }}">
                         <i class="bi bi-bar-chart"></i> Statistiques
                     </a>
+                    <a class="nav-link {% if request.endpoint == 'aide_impots' %}active{% endif %}" href="{{ url_for('aide_impots') }}">
+                        <i class="bi bi-receipt"></i> Impôts
+                    </a>
                     <a class="nav-link {% if 'parametres' in request.endpoint|default('') %}active{% endif %}" href="{{ url_for('parametres') }}">
                         <i class="bi bi-gear"></i> Paramètres
                     </a>

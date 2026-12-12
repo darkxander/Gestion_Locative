@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+
+{% block title %}Révision du loyer - {{ locataire.nom_complet }} - Gestion Locative{% endblock %}
+
+{% block content %}
+<h1 class="page-title"><i class="bi bi-graph-up-arrow"></i> Révision du loyer (IRL)</h1>
+<p class="text-muted">{{ locataire.nom_complet }} — {{ locataire.bien.nom }}, bail du {{ locataire.date_debut_bail.strftime('%d/%m/%Y') }}</p>
+
+{% if erreur_insee %}
+<div class="alert alert-warning">
+    <i class="bi bi-wifi-off"></i> Impossible de récupérer les indices auprès de l'INSEE ({{ erreur_insee }}).
+    Saisissez-les manuellement depuis <a href="https://www.insee.fr/fr/statistiques/serie/001515333" target="_blank" rel="noopener">insee.fr</a>.
+</div>
+{% endif %}
+{% if note_retard %}
+<div class="alert alert-info">
+    <i class="bi bi-info-circle"></i> La date anniversaire du bail ({{ note_retard.strftime('%d/%m/%Y') }}) est passée.
+    Depuis la loi ALUR, la révision n'est pas rétroactive : elle prend effet à la date de votre demande
+    (au plus tard un an après la date anniversaire).
+</div>
+{% endif %}
+
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-body">
+                <form method="POST" id="form-revision">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="row">
+                        <div class="col-md-4 mb-3">
+                            <label for="trimestre" class="form-label">Trimestre de référence *</label>
+                            <select class="form-select" id="trimestre" name="trimestre" required>
+                                <option value="">Choisir...</option>
+                                {% for t, nom in trimestres %}
+                                <option value="{{ t }}" {{ 'selected' if trimestre == t }}>{{ nom }}</option>
+                                {% endfor %}
+                            </select>
+                            <small class="text-muted">Indiqué dans le bail</small>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label for="annee_indice" class="form-label">Année de l'indice *</label>
+                            <input type="number" class="form-control" id="annee_indice" name="annee_indice" min="2000" max="2100"
+                                   value="{{ proposition[0][0] if proposition else date_effet.year }}" required>
+                            <small class="text-muted">Dernier indice publié du trimestre</small>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label for="date_effet" class="form-label">Date d'effet *</label>
+                            <input type="date" class="form-control" id="date_effet" name="date_effet"
+                                   value="{{ date_effet.strftime('%Y-%m-%d') }}" required>
+                            <small class="text-muted">Date anniversaire du bail</small>
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-4 mb-3">
+                            <label for="indice_nouveau" class="form-label">Nouvel indice *</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control" id="indice_nouveau" name="indice_nouveau"
+                                   value="{{ proposition[0][1] if proposition else '' }}" required>
+                            <small class="text-muted" id="aide-nouveau">IRL du trimestre, année de l'indice</small>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label for="indice_ancien" class="form-label">Indice de l'année précédente *</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control" id="indice_ancien" name="indice_ancien"
+                                   value="{{ proposition[1][1] if proposition else '' }}" required>
+                            <small class="text-muted" id="aide-ancien">Même trimestre, année - 1</small>
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label for="ancien_loyer" class="form-label">Loyer actuel hors charges (€) *</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control" id="ancien_loyer" name="ancien_loyer"
+                                   value="{{ '%.2f'|format(ancien_loyer) }}" required>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-primary fs-5 mb-3">
+                        Nouveau loyer hors charges : <strong id="nouveau-loyer">—</strong> €
+                        <span class="text-muted fs-6" id="variation"></span><br>
+                        <small class="fs-6">Calcul : loyer actuel × nouvel indice ÷ indice de l'année précédente.
+                        Charges inchangées : {{ locataire.charges|montant }} €.</small>
+                    </div>
+
+                    <div class="d-flex justify-content-between">
+                        <a href="{{ url_for('detail_locataire', id=locataire.id) }}" class="btn btn-outline-secondary">
+                            <i class="bi bi-arrow-left"></i> Annuler
+                        </a>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-lg"></i> Appliquer la révision et préparer l'avis
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card">
+            <div class="card-header"><i class="bi bi-exclamation-triangle"></i> À vérifier avant de réviser</div>
+            <div class="card-body small">
+                <ul class="mb-0 ps-3">
+                    <li>Le bail doit contenir une <strong>clause de révision</strong> annuelle.</li>
+                    <li>Logement classé <strong>F ou G</strong> au DPE : le loyer ne peut pas être augmenté (gel depuis le 24/08/2022 en métropole).</li>
+                    <li>La révision se fait au plus une fois par an, à la date prévue au bail (à défaut, à la date anniversaire).</li>
+                    <li>Pour un <strong>local commercial</strong>, l'indice est en général l'ILC ou l'ILAT et non l'IRL : saisissez alors les indices manuellement.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    var IRL = {{ donnees_irl|tojson }};
+
+    function remplirIndices() {
+        var t = document.getElementById('trimestre').value;
+        var a = parseInt(document.getElementById('annee_indice').value, 10);
+        if (!t || !a) return;
+        var nouveau = IRL[a + '-' + t], ancien = IRL[(a - 1) + '-' + t];
+        if (nouveau) document.getElementById('indice_nouveau').value = nouveau;
+        if (ancien) document.getElementById('indice_ancien').value = ancien;
+        document.getElementById('aide-nouveau').textContent = 'IRL T' + t + ' ' + a + (nouveau ? ' (INSEE)' : ' — non disponible, à saisir');
+        document.getElementById('aide-ancien').textContent = 'IRL T' + t + ' ' + (a - 1) + (ancien ? ' (INSEE)' : ' — non disponible, à saisir');
+        calculer();
+    }
+
+    function calculer() {
+        var loyer = parseFloat(document.getElementById('ancien_loyer').value);
+        var iNouveau = parseFloat(document.getElementById('indice_nouveau').value);
+        var iAncien = parseFloat(document.getElementById('indice_ancien').value);
+        if (loyer > 0 && iNouveau > 0 && iAncien > 0) {
+            var nouveau = Math.round(loyer * iNouveau / iAncien * 100) / 100;
+            document.getElementById('nouveau-loyer').textContent = nouveau.toFixed(2).replace('.', ',');
+            var v = (iNouveau / iAncien - 1) * 100;
+            document.getElementById('variation').textContent = '(' + (v >= 0 ? '+' : '') + v.toFixed(2).replace('.', ',') + ' %)';
+        } else {
+            document.getElementById('nouveau-loyer').textContent = '—';
+            document.getElementById('variation').textContent = '';
+        }
+    }
+
+    document.getElementById('trimestre').addEventListener('change', remplirIndices);
+    document.getElementById('annee_indice').addEventListener('change', remplirIndices);
+    ['ancien_loyer', 'indice_nouveau', 'indice_ancien'].forEach(function(id) {
+        document.getElementById(id).addEventListener('input', calculer);
+    });
+    {% if not proposition %}remplirIndices();{% endif %}
+    calculer();
+</script>
+{% endblock %}

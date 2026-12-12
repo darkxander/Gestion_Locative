@@ -3,11 +3,14 @@ Système de Gestion Locative
 Application Flask pour gérer la location d'un appartement et d'un local commercial
 """
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session, abort
+from flask import (Flask, render_template, request, redirect, url_for, flash, session, abort,
+                   Response)
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.orm import joinedload
+
+from gestion_locative import irl
 from sqlalchemy import func
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from dateutil.relativedelta import relativedelta
 from pathlib import Path
 import calendar
@@ -27,6 +30,7 @@ CATEGORIES_PAIEMENT = [
     ('eau_assainissement', 'Eau et assainissement'),
     ('ordures_menageres', 'Ordures ménagères'),
     ('taxe_fonciere', 'Taxe foncière'),
+    ('autre', 'Autre'),
 ]
 
 MOIS_NOMS = ['', 'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
@@ -41,6 +45,27 @@ MOIS_REGEX = re.compile(r'^\d{4}-(0[1-9]|1[0-2])$')
 HOTES_AUTORISES = {'127.0.0.1', 'localhost', '[::1]'}
 
 NB_SAUVEGARDES = 10
+
+TAILLE_MAX_SIGNATURE = 1024 * 1024  # 1 Mo
+
+CIVILITES = {'mme': ('Madame', 'Mme'), 'm': ('Monsieur', 'M.')}
+
+DPE_CLASSES = ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+
+PERIODES_CONSTRUCTION = ['avant 1949', 'de 1949 à 1974', 'de 1975 à 1989', 'de 1989 à 2005', 'depuis 2005']
+
+ELEMENTS_EDL = {
+    'commun': ['Sol', 'Murs', 'Plafond', 'Porte(s), huisseries', 'Fenêtre(s), volets',
+               'Prises, interrupteurs, éclairage', 'Chauffage / radiateur'],
+    'Cuisine': ['Évier, robinetterie', 'Plaques, four', 'Hotte / ventilation', 'Placards, plan de travail'],
+    "Salle de bain / salle d'eau": ['Lavabo, robinetterie', 'Douche / baignoire', 'Ventilation', 'Miroir, accessoires'],
+    'WC': ['Cuvette, chasse d\'eau', 'Ventilation'],
+}
+
+SEUIL_MICRO_FONCIER = 15000
+SEUIL_MICRO_BIC = 77700
+
+TRIMESTRES_IRL = [(1, '1er trimestre'), (2, '2e trimestre'), (3, '3e trimestre'), (4, '4e trimestre')]
 
 MOIS_NOMS_COURTS = ['', 'Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun',
                      'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
@@ -100,11 +125,19 @@ def _parse_bien_form(form):
         'description': form.get('description', ''),
         'charges_mensuelles': _safe_float(form.get('charges_mensuelles'), 0),
         'date_acquisition': _safe_date(form.get('date_acquisition')),
+        'meuble': form.get('meuble') == '1',
+        'nb_pieces': _safe_int(form.get('nb_pieces')),
+        'dpe_classe': form.get('dpe_classe', '') if form.get('dpe_classe', '') in DPE_CLASSES else None,
+        'periode_construction': form.get('periode_construction', '') if form.get('periode_construction', '') in PERIODES_CONSTRUCTION else None,
+        'chauffage': form.get('chauffage', '') if form.get('chauffage', '') in ('individuel', 'collectif') else None,
+        'eau_chaude': form.get('eau_chaude', '') if form.get('eau_chaude', '') in ('individuelle', 'collective') else None,
+        'equipements': form.get('equipements', '').strip() or None,
     }
 
 
 def _parse_locataire_form(form):
     return {
+        'civilite': form.get('civilite') if form.get('civilite') in CIVILITES else None,
         'nom': form.get('nom', '').strip(),
         'prenom': form.get('prenom', '').strip() or None,
         'email': form.get('email', ''),
@@ -119,6 +152,8 @@ def _parse_locataire_form(form):
         'loyer_mensuel': _safe_float(form.get('loyer_mensuel')),
         'depot_garantie': _safe_float(form.get('depot_garantie'), 0),
         'jour_paiement': _safe_int(form.get('jour_paiement'), 1),
+        'jour_debut_periode': _safe_int(form.get('jour_debut_periode'), 1),
+        'irl_trimestre': _safe_int(form.get('irl_trimestre')),
     }
 
 
@@ -139,6 +174,7 @@ def _validate_locataire_data(data):
             return 'Le numéro SIRET est obligatoire pour un local commercial.'
         if len(data['siret']) != 14 or not data['siret'].isdigit():
             return 'Le numéro SIRET doit contenir exactement 14 chiffres.'
+        data['civilite'] = None
         # Garantir la compatibilité DB (nom NOT NULL dans les anciennes bases)
         data['nom'] = data['raison_sociale']
         if not data.get('prenom'):
@@ -147,6 +183,8 @@ def _validate_locataire_data(data):
         # Validation locataire particulier
         if not data['nom'] or not data.get('prenom'):
             return 'Le nom et le prénom sont obligatoires.'
+        if not data.get('civilite'):
+            return 'Veuillez indiquer la civilité (Madame ou Monsieur).'
         # Nettoyer les champs pro si on est en mode particulier
         data['raison_sociale'] = None
         data['siret'] = None
@@ -160,6 +198,10 @@ def _validate_locataire_data(data):
         return 'Le dépôt de garantie ne peut pas être négatif.'
     if data['jour_paiement'] is not None and (data['jour_paiement'] < 1 or data['jour_paiement'] > 28):
         return 'Le jour de paiement doit être entre 1 et 28.'
+    if data['jour_debut_periode'] is None or not 1 <= data['jour_debut_periode'] <= 28:
+        return 'Le jour de début de période doit être entre 1 et 28.'
+    if data['irl_trimestre'] is not None and data['irl_trimestre'] not in (1, 2, 3, 4):
+        return 'Trimestre de référence IRL invalide.'
     if data['date_fin_bail'] and data['date_debut_bail'] and data['date_fin_bail'] < data['date_debut_bail']:
         return 'La date de fin de bail doit être postérieure à la date de début.'
     return None
@@ -174,7 +216,29 @@ def _parse_paiement_form(form):
         'categorie': form.get('categorie', 'loyer'),
         'mode_paiement': form.get('mode_paiement', ''),
         'commentaire': form.get('commentaire', ''),
+        'libelle': form.get('libelle', '').strip()[:200] or None,
     }
+
+
+def _parse_lignes_supplementaires(form):
+    """Autres montants inclus dans un même versement (ex. TEOM payée avec le loyer).
+
+    Retourne (lignes, erreur) ; chaque ligne = dict(categorie, libelle, montant).
+    """
+    lignes = []
+    for categorie, libelle, montant in zip(form.getlist('autre_categorie'),
+                                          form.getlist('autre_libelle'),
+                                          form.getlist('autre_montant')):
+        libelle = libelle.strip()[:200]
+        if not libelle and not montant.strip():
+            continue
+        valeur = _safe_float(montant)
+        if valeur is None or valeur <= 0:
+            return [], 'Chaque montant supplémentaire doit être un nombre positif.'
+        if categorie not in CATEGORIES_VALIDES:
+            return [], 'Catégorie de paiement invalide.'
+        lignes.append({'categorie': categorie, 'libelle': libelle or None, 'montant': valeur})
+    return lignes, None
 
 
 def _validate_paiement_data(data):
@@ -206,8 +270,7 @@ def calculer_impayes(locataire, aujourd_hui=None):
     Retourne une liste de tuples (mois 'AAAA-MM', montant restant dû).
     """
     aujourd_hui = aujourd_hui or date.today()
-    attendu = round(locataire.loyer_total, 2)
-    if attendu <= 0 or not locataire.date_debut_bail:
+    if not locataire.date_debut_bail:
         return []
 
     payes = {}
@@ -229,11 +292,71 @@ def calculer_impayes(locataire, aujourd_hui=None):
         if mois_courant and aujourd_hui.day <= (locataire.jour_paiement or 1):
             break
         mois_str = mois_cursor.strftime('%Y-%m')
+        attendu = round(locataire.loyer_total_mois(mois_str), 2)
         reste = round(attendu - payes.get(mois_str, 0), 2)
         if reste > 0.005:
             impayes.append((mois_str, reste))
         mois_cursor += relativedelta(months=1)
     return impayes
+
+
+def rappel_declaration(aujourd_hui=None):
+    """Année de revenus à déclarer si l'on est en période de déclaration (avril - mi-juin)."""
+    aujourd_hui = aujourd_hui or date.today()
+    if date(aujourd_hui.year, 4, 1) <= aujourd_hui <= date(aujourd_hui.year, 6, 15):
+        return aujourd_hui.year - 1
+    return None
+
+
+def synthese_fiscale(annee):
+    """Montants encaissés pendant l'année civile, par bien (aide à la déclaration).
+
+    Les loyers sont comptés à la date d'encaissement. La part « charges » d'un
+    paiement de loyer est estimée au prorata loyer / provision du terme concerné.
+    """
+    paiements = Paiement.query.filter(
+        Paiement.date_paiement >= date(annee, 1, 1),
+        Paiement.date_paiement <= date(annee, 12, 31),
+    ).options(joinedload(Paiement.locataire).joinedload(Locataire.bien)).all()
+
+    par_bien = {}
+    for p in paiements:
+        bien = p.locataire.bien
+        ligne = par_bien.setdefault(bien.id, {
+            'bien': bien, 'loyers_cc': 0.0, 'loyers_hc': 0.0, 'charges': 0.0,
+            'remboursements': 0.0, 'nb_paiements': 0,
+        })
+        ligne['nb_paiements'] += 1
+        if p.categorie == 'loyer':
+            debut, _ = p.locataire.periode(p.mois_concerne)
+            loyer_hc = p.locataire.loyer_hc_a(debut)
+            total = loyer_hc + p.locataire.charges
+            part_charges = p.montant * p.locataire.charges / total if total else 0
+            ligne['loyers_cc'] += p.montant
+            ligne['charges'] += part_charges
+            ligne['loyers_hc'] += p.montant - part_charges
+        else:
+            ligne['remboursements'] += p.montant
+    lignes = sorted(par_bien.values(), key=lambda l: l['bien'].nom)
+    for ligne in lignes:
+        for cle in ('loyers_cc', 'loyers_hc', 'charges', 'remboursements'):
+            ligne[cle] = round(ligne[cle], 2)
+
+    nus = [l for l in lignes if not l['bien'].meuble]
+    meubles = [l for l in lignes if l['bien'].meuble]
+    foncier = round(sum(l['loyers_hc'] for l in nus), 2)
+    bic = round(sum(l['loyers_cc'] + l['remboursements'] for l in meubles), 2)
+    return {
+        'lignes': lignes,
+        'nus': nus,
+        'meubles': meubles,
+        'foncier': foncier,
+        'micro_foncier': foncier <= SEUIL_MICRO_FONCIER,
+        'abattement_foncier': round(foncier * 0.30, 2),
+        'bic': bic,
+        'micro_bic': bic <= SEUIL_MICRO_BIC,
+        'abattement_bic': round(bic * 0.50, 2),
+    }
 
 
 def _sauvegarder_db(db_path, data_dir, nb=NB_SAUVEGARDES):
@@ -265,6 +388,14 @@ class Bien(db.Model):
     description = db.Column(db.Text)
     charges_mensuelles = db.Column(db.Float, default=0)
     date_acquisition = db.Column(db.Date)
+    # Informations utilisées pour le bail, l'état des lieux et l'aide fiscale
+    meuble = db.Column(db.Boolean, default=False)
+    nb_pieces = db.Column(db.Integer)
+    dpe_classe = db.Column(db.String(1))
+    periode_construction = db.Column(db.String(20))
+    chauffage = db.Column(db.String(20))
+    eau_chaude = db.Column(db.String(20))
+    equipements = db.Column(db.Text)
 
     locataires = db.relationship('Locataire', backref='bien', lazy=True, cascade='all, delete-orphan')
 
@@ -281,6 +412,7 @@ class Bien(db.Model):
 
 class Locataire(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+    civilite = db.Column(db.String(5))  # 'mme', 'm' ou None (société / non précisée)
     nom = db.Column(db.String(100), nullable=False)
     prenom = db.Column(db.String(100))
     email = db.Column(db.String(120))
@@ -298,9 +430,15 @@ class Locataire(db.Model):
     loyer_mensuel = db.Column(db.Float, nullable=False)
     depot_garantie = db.Column(db.Float, default=0)
     jour_paiement = db.Column(db.Integer, default=1)
+    # Jour de début de la période de loyer : 1 = mois civil, 6 = du 6 au 5 du mois suivant
+    jour_debut_periode = db.Column(db.Integer, default=1)
+    # Trimestre de référence de l'IRL prévu au bail (None = loyer non indexé)
+    irl_trimestre = db.Column(db.Integer)
     actif = db.Column(db.Boolean, default=True)
 
     paiements = db.relationship('Paiement', backref='locataire', lazy=True, cascade='all, delete-orphan')
+    revisions = db.relationship('RevisionLoyer', backref='locataire', lazy=True,
+                                cascade='all, delete-orphan', order_by='RevisionLoyer.date_effet')
 
     def __repr__(self):
         if self.raison_sociale:
@@ -314,13 +452,86 @@ class Locataire(db.Model):
         return f'{self.prenom} {self.nom}'
 
     @property
+    def appel(self):
+        """Formule d'appel d'un courrier : « Madame », « Monsieur » ou « Madame, Monsieur »."""
+        return CIVILITES[self.civilite][0] if self.civilite in CIVILITES else 'Madame, Monsieur'
+
+    @property
+    def nom_civilite(self):
+        """« Mme Marie MARTIN », « M. Jean DUPONT » ou le nom seul (société)."""
+        if self.civilite in CIVILITES and not self.raison_sociale:
+            return f'{CIVILITES[self.civilite][1]} {self.nom_complet}'
+        return self.nom_complet
+
+    @property
     def est_professionnel(self):
         return bool(self.raison_sociale)
 
     @property
+    def charges(self):
+        return (self.bien.charges_mensuelles or 0) if self.bien else 0
+
+    def loyer_hc_a(self, jour):
+        """Loyer hors charges applicable à une date, d'après l'historique des révisions."""
+        revisions = sorted(self.revisions, key=lambda r: r.date_effet)
+        if not revisions:
+            return self.loyer_mensuel
+        if jour >= revisions[-1].date_effet:
+            return self.loyer_mensuel
+        loyer = revisions[0].ancien_loyer
+        for revision in revisions:
+            if revision.date_effet <= jour:
+                loyer = revision.nouveau_loyer
+        return loyer
+
+    def periode(self, mois):
+        """Dates (début, fin) de la période de loyer 'AAAA-MM'."""
+        annee, num = (int(x) for x in mois.split('-'))
+        debut = date(annee, num, self.jour_debut_periode or 1)
+        return debut, debut + relativedelta(months=1) - timedelta(days=1)
+
+    def loyer_total_mois(self, mois):
+        debut, _ = self.periode(mois)
+        return self.loyer_hc_a(debut) + self.charges
+
+    def numero_quittance(self, mois):
+        """Numéro du terme depuis le début du bail (1 = premier mois)."""
+        annee, num = (int(x) for x in mois.split('-'))
+        debut = self.date_debut_bail
+        return (annee - debut.year) * 12 + (num - debut.month) + 1
+
+    @property
+    def loyer_courant(self):
+        return self.loyer_hc_a(date.today())
+
+    @property
     def loyer_total(self):
-        charges = self.bien.charges_mensuelles if self.bien else 0
-        return self.loyer_mensuel + charges
+        return self.loyer_courant + self.charges
+
+    @property
+    def periode_libelle(self):
+        jour = self.jour_debut_periode or 1
+        if jour == 1:
+            return 'Mois civil'
+        return f'Du {jour} au {jour - 1} du mois suivant'
+
+
+class RevisionLoyer(db.Model):
+    """Révision annuelle du loyer (indexation IRL)."""
+    id = db.Column(db.Integer, primary_key=True)
+    locataire_id = db.Column(db.Integer, db.ForeignKey('locataire.id'), nullable=False)
+    date_effet = db.Column(db.Date, nullable=False)
+    ancien_loyer = db.Column(db.Float, nullable=False)
+    nouveau_loyer = db.Column(db.Float, nullable=False)
+    trimestre = db.Column(db.Integer, nullable=False)
+    annee_indice = db.Column(db.Integer, nullable=False)
+    indice_ancien = db.Column(db.Float, nullable=False)
+    indice_nouveau = db.Column(db.Float, nullable=False)
+    date_creation = db.Column(db.Date, nullable=False, default=date.today)
+
+    @property
+    def variation(self):
+        return (self.indice_nouveau / self.indice_ancien - 1) * 100
 
 
 class Bailleur(db.Model):
@@ -332,6 +543,8 @@ class Bailleur(db.Model):
     telephone = db.Column(db.String(20))
     email = db.Column(db.String(120))
     siret = db.Column(db.String(20))
+    signature = db.Column(db.LargeBinary)
+    signature_mime = db.Column(db.String(30))
 
     def __repr__(self):
         return f'<Bailleur {self.nom}>'
@@ -353,6 +566,10 @@ class Paiement(db.Model):
     categorie = db.Column(db.String(50), nullable=False, default='loyer')
     mode_paiement = db.Column(db.String(50))
     commentaire = db.Column(db.Text)
+    # Libellé affiché sur la quittance (ex. « TEOM du 6/03 au 31/12/2026 »)
+    libelle = db.Column(db.String(200))
+    # Identifiant commun aux lignes d'un même versement
+    groupe = db.Column(db.String(32))
     quittance_generee = db.Column(db.Boolean, default=False)
 
     def __repr__(self):
@@ -362,6 +579,10 @@ class Paiement(db.Model):
     def categorie_label(self):
         labels = dict(CATEGORIES_PAIEMENT)
         return labels.get(self.categorie, self.categorie)
+
+    @property
+    def designation(self):
+        return self.libelle or self.categorie_label
 
 
 # ==================== APPLICATION FACTORY ====================
@@ -375,6 +596,7 @@ def create_app(test_config=None):
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['SESSION_COOKIE_SAMESITE'] = 'Strict'
     app.config['SESSION_COOKIE_HTTPONLY'] = True
+    app.config['MAX_CONTENT_LENGTH'] = 3 * 1024 * 1024
     app.config['DATA_DIR'] = None
 
     if test_config:
@@ -408,6 +630,7 @@ def _register_security(app):
     - En-têtes anti-clickjacking / sniffing.
     """
     app.jinja_env.globals['csrf_token'] = _csrf_token
+    app.jinja_env.filters['montant'] = _format_montant
 
     @app.before_request
     def _verifier_requete():
@@ -426,6 +649,31 @@ def _register_security(app):
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         response.headers.setdefault('Referrer-Policy', 'no-referrer')
         return response
+
+
+def _format_montant(valeur):
+    """1374 -> '1 374' ; 1374.5 -> '1 374,50' (format français)."""
+    valeur = round(float(valeur or 0), 2)
+    if valeur == int(valeur):
+        texte = f'{int(valeur):,}'
+    else:
+        texte = f'{valeur:,.2f}'
+    return texte.replace(',', '\u202f').replace('.', ',')
+
+
+def _type_image(contenu):
+    if contenu.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if contenu.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    return None
+
+
+def _irl_pour_js(donnees):
+    """{'2026-3': 148.06, ...} pour le calcul en direct dans le formulaire."""
+    if not donnees:
+        return {}
+    return {f'{a}-{t}': v for (a, t), (v, _) in donnees.items()}
 
 
 def _hote_sans_port(host):
@@ -475,6 +723,7 @@ def _register_routes(app):
         loyers_en_retard.sort(key=lambda x: x['nb_mois'], reverse=True)
 
         return render_template('index.html',
+                             annee_declaration=rappel_declaration(),
                              biens=biens,
                              locataires_actifs=locataires_actifs,
                              revenus_mensuels=revenus_mensuels,
@@ -648,14 +897,19 @@ def _register_routes(app):
         if request.method == 'POST':
             data = _parse_paiement_form(request.form)
             erreur = _validate_paiement_data(data)
+            lignes, erreur_lignes = _parse_lignes_supplementaires(request.form)
+            erreur = erreur or erreur_lignes
             if erreur:
                 flash(erreur, 'danger')
                 return render_template('paiements/formulaire.html', paiement=None, locataires=locataires, categories=CATEGORIES_PAIEMENT)
             try:
-                paiement = Paiement(**data)
-                db.session.add(paiement)
+                groupe = secrets.token_hex(8) if lignes else None
+                db.session.add(Paiement(**data, groupe=groupe))
+                for ligne in lignes:
+                    db.session.add(Paiement(**{**data, **ligne}, groupe=groupe))
                 db.session.commit()
-                flash('Paiement enregistré avec succès !', 'success')
+                total = data['montant'] + sum(l['montant'] for l in lignes)
+                flash(f'Paiement de {total:.2f} € enregistré avec succès !', 'success')
                 return redirect(url_for('liste_paiements'))
             except Exception:
                 db.session.rollback()
@@ -724,36 +978,42 @@ def _register_routes(app):
             flash('Format de mois invalide.', 'danger')
             return redirect(url_for('liste_quittances'))
 
-        bailleur = Bailleur.query.first()
-        paiements = Paiement.query.filter_by(locataire_id=locataire_id, mois_concerne=mois).all()
-
-        paiements_par_categorie = {}
-        for p in paiements:
-            if p.categorie not in paiements_par_categorie:
-                paiements_par_categorie[p.categorie] = []
-            paiements_par_categorie[p.categorie].append(p)
-
-        total_paiements = round(sum(p.montant for p in paiements), 2)
-        total_loyer = round(sum(p.montant for p in paiements if p.categorie == 'loyer'), 2)
         mois_nom = MOIS_NOMS[mois_num]
-        dernier_jour = calendar.monthrange(int(annee), mois_num)[1]
+        bailleur = Bailleur.query.first()
+        paiements = Paiement.query.filter_by(
+            locataire_id=locataire_id, mois_concerne=mois
+        ).order_by(Paiement.date_paiement).all()
+
+        paiements_loyer = [p for p in paiements if p.categorie == 'loyer']
+        autres = [p for p in paiements if p.categorie != 'loyer']
+        total_paiements = round(sum(p.montant for p in paiements), 2)
+        total_loyer = round(sum(p.montant for p in paiements_loyer), 2)
+        debut, fin = locataire.periode(mois)
+        loyer_hc = locataire.loyer_hc_a(debut)
+        loyer_du = round(loyer_hc + locataire.charges, 2)
         # Une quittance n'est due que pour un loyer intégralement réglé ;
         # sinon il s'agit d'un simple reçu (art. 21 loi n° 89-462).
-        paiement_complet = total_loyer + 0.005 >= round(locataire.loyer_total, 2)
+        paiement_complet = bool(paiements_loyer) and total_loyer + 0.005 >= loyer_du
+        dates_paiement = sorted({p.date_paiement for p in paiements})
 
         return render_template('quittances/quittance.html',
                              locataire=locataire,
                              bailleur=bailleur,
                              paiements=paiements,
-                             paiements_par_categorie=paiements_par_categorie,
+                             autres=autres,
                              total_paiements=total_paiements,
-                             categories_labels=dict(CATEGORIES_PAIEMENT),
+                             total_loyer=total_loyer,
+                             loyer_hc=loyer_hc,
+                             loyer_du=loyer_du,
+                             reste_du=max(round(loyer_du - total_loyer, 2), 0),
+                             paiement_complet=paiement_complet,
+                             dates_paiement=dates_paiement,
+                             numero=locataire.numero_quittance(mois),
+                             debut=debut,
+                             fin=fin,
                              mois=mois,
                              mois_nom=mois_nom,
                              annee=annee,
-                             dernier_jour=dernier_jour,
-                             total_loyer=total_loyer,
-                             paiement_complet=paiement_complet,
                              date_generation=date.today())
 
     # ==================== ROUTES PARAMÈTRES ====================
@@ -779,12 +1039,30 @@ def _register_routes(app):
                     'siret': request.form.get('siret', ''),
                 }
 
+                fichier = request.files.get('signature')
+                signature = None
+                if fichier and fichier.filename:
+                    contenu = fichier.read(TAILLE_MAX_SIGNATURE + 1)
+                    mime = _type_image(contenu)
+                    if len(contenu) > TAILLE_MAX_SIGNATURE:
+                        flash('La signature ne doit pas dépasser 1 Mo.', 'danger')
+                        return render_template('parametres.html', bailleur=bailleur)
+                    if not mime:
+                        flash('La signature doit être une image PNG ou JPEG.', 'danger')
+                        return render_template('parametres.html', bailleur=bailleur)
+                    signature = (contenu, mime)
+
                 if bailleur:
                     for key, value in fields.items():
                         setattr(bailleur, key, value)
                 else:
                     bailleur = Bailleur(**fields)
                     db.session.add(bailleur)
+
+                if signature:
+                    bailleur.signature, bailleur.signature_mime = signature
+                elif request.form.get('supprimer_signature'):
+                    bailleur.signature, bailleur.signature_mime = None, None
 
                 db.session.commit()
                 flash('Paramètres enregistrés avec succès !', 'success')
@@ -793,6 +1071,190 @@ def _register_routes(app):
                 db.session.rollback()
                 flash("Erreur lors de l'enregistrement des paramètres.", 'danger')
         return render_template('parametres.html', bailleur=bailleur)
+
+    @app.route('/signature')
+    def signature_bailleur():
+        bailleur = Bailleur.query.first()
+        if not bailleur or not bailleur.signature:
+            abort(404)
+        return Response(bailleur.signature, mimetype=bailleur.signature_mime,
+                        headers={'Cache-Control': 'no-store'})
+
+    # ==================== ROUTES RÉVISION DU LOYER (IRL) ====================
+
+    @app.route('/locataires/<int:id>/revision', methods=['GET', 'POST'])
+    def reviser_loyer(id):
+        locataire = db.get_or_404(Locataire, id)
+        aujourd_hui = date.today()
+        derniere = locataire.revisions[-1] if locataire.revisions else None
+
+        if request.method == 'POST':
+            trimestre = _safe_int(request.form.get('trimestre'))
+            annee_indice = _safe_int(request.form.get('annee_indice'))
+            date_effet = _safe_date(request.form.get('date_effet'))
+            indice_ancien = _safe_float(request.form.get('indice_ancien'))
+            indice_nouveau = _safe_float(request.form.get('indice_nouveau'))
+            ancien_loyer = _safe_float(request.form.get('ancien_loyer'))
+            erreur = None
+            if trimestre not in (1, 2, 3, 4) or not annee_indice:
+                erreur = "Indiquez le trimestre et l'année de l'indice."
+            elif not date_effet:
+                erreur = "La date d'effet est obligatoire."
+            elif date_effet <= locataire.date_debut_bail:
+                erreur = "La date d'effet doit être postérieure au début du bail."
+            elif derniere and date_effet <= derniere.date_effet:
+                erreur = "La date d'effet doit être postérieure à la dernière révision."
+            elif not indice_ancien or not indice_nouveau or indice_ancien <= 0 or indice_nouveau <= 0:
+                erreur = 'Les deux indices doivent être renseignés.'
+            elif not ancien_loyer or ancien_loyer <= 0:
+                erreur = 'Le loyer actuel doit être positif.'
+            if erreur:
+                flash(erreur, 'danger')
+                return redirect(url_for('reviser_loyer', id=id))
+
+            nouveau_loyer = round(ancien_loyer * indice_nouveau / indice_ancien, 2)
+            revision = RevisionLoyer(
+                locataire_id=id, date_effet=date_effet, ancien_loyer=ancien_loyer,
+                nouveau_loyer=nouveau_loyer, trimestre=trimestre, annee_indice=annee_indice,
+                indice_ancien=indice_ancien, indice_nouveau=indice_nouveau,
+            )
+            try:
+                db.session.add(revision)
+                locataire.loyer_mensuel = nouveau_loyer
+                if not locataire.irl_trimestre:
+                    locataire.irl_trimestre = trimestre
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+                flash("Erreur lors de l'enregistrement de la révision.", 'danger')
+                return redirect(url_for('reviser_loyer', id=id))
+            flash(f'Loyer révisé : {ancien_loyer:.2f} € → {nouveau_loyer:.2f} € '
+                  f'à compter du {date_effet.strftime("%d/%m/%Y")}.', 'success')
+            return redirect(url_for('detail_locataire', id=id, avis=revision.id))
+
+        # Proposition : date anniversaire du bail
+        debut = locataire.date_debut_bail
+        def anniversaire(annee):
+            try:
+                return debut.replace(year=annee)
+            except ValueError:  # 29 février
+                return date(annee, 2, 28)
+        date_effet = anniversaire(aujourd_hui.year)
+        note_retard = None
+        if date_effet <= debut:
+            date_effet = anniversaire(debut.year + 1)
+        elif date_effet < aujourd_hui:
+            if derniere is None or derniere.date_effet < date_effet:
+                note_retard = date_effet
+                date_effet = aujourd_hui
+            else:
+                date_effet = anniversaire(aujourd_hui.year + 1)
+
+        trimestre = locataire.irl_trimestre or 0
+        proposition = None
+        erreur_insee = None
+        try:
+            donnees = irl.recuperer_irl()
+        except (OSError, ValueError) as exc:
+            donnees = None
+            erreur_insee = str(exc)
+        if donnees and trimestre:
+            proposition = irl.indices_revision(donnees, trimestre, date_effet)
+
+        return render_template('locataires/revision.html',
+                             locataire=locataire,
+                             date_effet=date_effet,
+                             note_retard=note_retard,
+                             trimestre=trimestre,
+                             trimestres=TRIMESTRES_IRL,
+                             proposition=proposition,
+                             donnees_irl=_irl_pour_js(donnees),
+                             erreur_insee=erreur_insee,
+                             ancien_loyer=locataire.loyer_hc_a(date_effet - timedelta(days=1)))
+
+    @app.route('/revisions/<int:id>/avis')
+    def avis_revision(id):
+        revision = db.get_or_404(RevisionLoyer, id)
+        return render_template('revisions/avis.html',
+                             revision=revision,
+                             locataire=revision.locataire,
+                             bailleur=Bailleur.query.first(),
+                             trimestre_nom=dict(TRIMESTRES_IRL)[revision.trimestre],
+                             date_generation=date.today())
+
+    @app.route('/revisions/<int:id>/supprimer', methods=['POST'])
+    def supprimer_revision(id):
+        revision = db.get_or_404(RevisionLoyer, id)
+        locataire = revision.locataire
+        if revision is not locataire.revisions[-1]:
+            flash('Seule la dernière révision peut être annulée.', 'danger')
+            return redirect(url_for('detail_locataire', id=locataire.id))
+        locataire.loyer_mensuel = revision.ancien_loyer
+        db.session.delete(revision)
+        db.session.commit()
+        flash(f'Révision annulée : loyer remis à {revision.ancien_loyer:.2f} €.', 'success')
+        return redirect(url_for('detail_locataire', id=locataire.id))
+
+    # ==================== ROUTES DOCUMENTS (BAIL, ÉTAT DES LIEUX) ====================
+
+    @app.route('/locataires/<int:id>/bail')
+    def generer_bail(id):
+        locataire = db.get_or_404(Locataire, id)
+        if locataire.bien.type_bien != 'appartement':
+            flash("La génération du bail n'est proposée que pour un logement : un bail commercial "
+                  "relève d'un autre régime (code de commerce).", 'warning')
+            return redirect(url_for('detail_locataire', id=id))
+        bailleur = Bailleur.query.first()
+        bien = locataire.bien
+        personne_morale = bool(bailleur and bailleur.siret)
+        if bien.meuble:
+            duree = '1 an'
+        else:
+            duree = '6 ans' if personne_morale else '3 ans'
+        plafond_depot = locataire.loyer_mensuel * (2 if bien.meuble else 1)
+        return render_template('documents/bail.html',
+                             locataire=locataire, bailleur=bailleur, bien=bien,
+                             personne_morale=personne_morale, duree=duree,
+                             plafond_depot=plafond_depot,
+                             trimestre_nom=dict(TRIMESTRES_IRL).get(locataire.irl_trimestre),
+                             date_generation=date.today())
+
+    @app.route('/locataires/<int:id>/etat-des-lieux')
+    def generer_etat_des_lieux(id):
+        locataire = db.get_or_404(Locataire, id)
+        type_edl = 'sortie' if request.args.get('type') == 'sortie' else 'entree'
+        bien = locataire.bien
+        if bien.type_bien == 'appartement':
+            nb = max(bien.nb_pieces or 2, 1)
+            pieces = ['Entrée / dégagement', 'Séjour'] + \
+                     [f'Chambre {i}' for i in range(1, nb)] + \
+                     ['Cuisine', "Salle de bain / salle d'eau", 'WC', 'Annexes (cave, balcon, parking…)']
+        else:
+            pieces = ['Surface de vente / bureau', 'Réserve', 'Sanitaires', 'Façade / vitrine', 'Annexes']
+        return render_template('documents/etat_des_lieux.html',
+                             locataire=locataire, bailleur=Bailleur.query.first(), bien=bien,
+                             type_edl=type_edl, pieces=pieces, elements=ELEMENTS_EDL,
+                             date_generation=date.today())
+
+    # ==================== AIDE À LA DÉCLARATION D'IMPÔTS ====================
+
+    @app.route('/impots')
+    def aide_impots():
+        aujourd_hui = date.today()
+        annee = _safe_int(request.args.get('annee'), aujourd_hui.year - 1)
+        if not 1900 <= annee <= 2200:
+            annee = aujourd_hui.year - 1
+        annees = sorted({aujourd_hui.year - 1, aujourd_hui.year} | {
+            int(a[0]) for a in db.session.query(func.distinct(func.strftime('%Y', Paiement.date_paiement))).all()
+            if a[0] and a[0].isdigit()
+        }, reverse=True)
+        return render_template('impots.html',
+                             annee=annee,
+                             annees=annees,
+                             synthese=synthese_fiscale(annee),
+                             seuil_foncier=SEUIL_MICRO_FONCIER,
+                             seuil_bic=SEUIL_MICRO_BIC,
+                             en_periode=rappel_declaration() == annee)
 
     # ==================== ROUTES STATISTIQUES ====================
 
@@ -898,19 +1360,42 @@ def _migrate_db():
     """Ajoute les colonnes manquantes pour les mises à jour."""
     from sqlalchemy import inspect, text
     inspector = inspect(db.engine)
-    if 'locataire' in inspector.get_table_names():
-        colonnes = [col['name'] for col in inspector.get_columns('locataire')]
-        migrations = {
+    migrations = {
+        'locataire': {
+            'civilite': 'VARCHAR(5)',
             'raison_sociale': 'VARCHAR(200)',
             'siret': 'VARCHAR(14)',
             'dirigeant': 'VARCHAR(200)',
-        }
-        for col_name, col_type in migrations.items():
-            if col_name not in colonnes:
-                db.session.execute(text(
-                    f'ALTER TABLE locataire ADD COLUMN {col_name} {col_type}'
-                ))
-        db.session.commit()
+            'jour_debut_periode': 'INTEGER DEFAULT 1',
+            'irl_trimestre': 'INTEGER',
+        },
+        'bien': {
+            'meuble': 'BOOLEAN DEFAULT 0',
+            'nb_pieces': 'INTEGER',
+            'dpe_classe': 'VARCHAR(1)',
+            'periode_construction': 'VARCHAR(20)',
+            'chauffage': 'VARCHAR(20)',
+            'eau_chaude': 'VARCHAR(20)',
+            'equipements': 'TEXT',
+        },
+        'paiement': {
+            'libelle': 'VARCHAR(200)',
+            'groupe': 'VARCHAR(32)',
+        },
+        'bailleur': {
+            'signature': 'BLOB',
+            'signature_mime': 'VARCHAR(30)',
+        },
+    }
+    tables = inspector.get_table_names()
+    for table, colonnes_attendues in migrations.items():
+        if table not in tables:
+            continue
+        existantes = {col['name'] for col in inspector.get_columns(table)}
+        for col_name, col_type in colonnes_attendues.items():
+            if col_name not in existantes:
+                db.session.execute(text(f'ALTER TABLE {table} ADD COLUMN {col_name} {col_type}'))
+    db.session.commit()
 
 
 def init_db(app):

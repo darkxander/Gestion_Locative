@@ -55,6 +55,64 @@
                 </div>
             </div>
             
+            <h6 class="mt-2 mb-3 text-primary"><i class="bi bi-file-earmark-text"></i> Pour le bail et l'état des lieux (logement)</h6>
+            <div class="row">
+                <div class="col-md-3 mb-3">
+                    <label for="meuble" class="form-label">Location</label>
+                    <select class="form-select" id="meuble" name="meuble">
+                        <option value="0" {{ 'selected' if not (bien and bien.meuble) }}>Vide (non meublée)</option>
+                        <option value="1" {{ 'selected' if bien and bien.meuble }}>Meublée</option>
+                    </select>
+                </div>
+                <div class="col-md-3 mb-3">
+                    <label for="nb_pieces" class="form-label">Pièces principales</label>
+                    <input type="number" min="1" max="20" class="form-control" id="nb_pieces" name="nb_pieces"
+                           value="{{ bien.nb_pieces if bien and bien.nb_pieces else '' }}">
+                </div>
+                <div class="col-md-3 mb-3">
+                    <label for="dpe_classe" class="form-label">Classe DPE</label>
+                    <select class="form-select" id="dpe_classe" name="dpe_classe">
+                        <option value="">Non renseignée</option>
+                        {% for c in ['A', 'B', 'C', 'D', 'E', 'F', 'G'] %}
+                        <option value="{{ c }}" {{ 'selected' if bien and bien.dpe_classe == c }}>{{ c }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="col-md-3 mb-3">
+                    <label for="periode_construction" class="form-label">Construction</label>
+                    <select class="form-select" id="periode_construction" name="periode_construction">
+                        <option value="">Non renseignée</option>
+                        {% for pc in ['avant 1949', 'de 1949 à 1974', 'de 1975 à 1989', 'de 1989 à 2005', 'depuis 2005'] %}
+                        <option value="{{ pc }}" {{ 'selected' if bien and bien.periode_construction == pc }}>{{ pc|capitalize }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="row">
+                <div class="col-md-3 mb-3">
+                    <label for="chauffage" class="form-label">Chauffage</label>
+                    <select class="form-select" id="chauffage" name="chauffage">
+                        <option value="">Non renseigné</option>
+                        <option value="individuel" {{ 'selected' if bien and bien.chauffage == 'individuel' }}>Individuel</option>
+                        <option value="collectif" {{ 'selected' if bien and bien.chauffage == 'collectif' }}>Collectif</option>
+                    </select>
+                </div>
+                <div class="col-md-3 mb-3">
+                    <label for="eau_chaude" class="form-label">Eau chaude</label>
+                    <select class="form-select" id="eau_chaude" name="eau_chaude">
+                        <option value="">Non renseignée</option>
+                        <option value="individuelle" {{ 'selected' if bien and bien.eau_chaude == 'individuelle' }}>Individuelle</option>
+                        <option value="collective" {{ 'selected' if bien and bien.eau_chaude == 'collective' }}>Collective</option>
+                    </select>
+                </div>
+                <div class="col-md-6 mb-3">
+                    <label for="equipements" class="form-label">Équipements et annexes</label>
+                    <input type="text" class="form-control" id="equipements" name="equipements"
+                           value="{{ bien.equipements if bien and bien.equipements else '' }}"
+                           placeholder="Ex. : cuisine équipée, cave n° 12, place de parking">
+                </div>
+            </div>
+
             <div class="mb-3">
                 <label for="description" class="form-label">Description</label>
                 <textarea class="form-control" id="description" name="description" rows="3">{{ bien.description if bien else '' }}</textarea>

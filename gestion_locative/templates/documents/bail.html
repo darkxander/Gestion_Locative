@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Contrat de location - {{ locataire.nom_complet }}</title>
+    <style>
+        @page { size: A4; margin: 18mm; }
+        body { font-family: 'Times New Roman', Times, serif; font-size: 11.5pt; line-height: 1.45; color: #000; max-width: 780px; margin: 0 auto; padding: 20px; }
+        h1 { text-align: center; font-size: 17pt; margin-bottom: 2px; }
+        .sous-titre { text-align: center; font-style: italic; margin-bottom: 24px; }
+        h2 { font-size: 13pt; border-bottom: 1px solid #000; margin-top: 26px; padding-bottom: 2px; }
+        h3 { font-size: 11.5pt; margin: 14px 0 4px; }
+        p { margin: 4px 0; text-align: justify; }
+        .champ { border-bottom: 1px dotted #000; min-width: 120px; display: inline-block; }
+        .vide::after { content: "………………………………"; }
+        table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+        td { border: 1px solid #000; padding: 4px 8px; vertical-align: top; }
+        td.lib { width: 45%; }
+        .signatures { display: flex; justify-content: space-between; margin-top: 30px; page-break-inside: avoid; }
+        .signatures > div { width: 45%; border: 1px solid #000; padding: 8px; min-height: 110px; }
+        .no-print { margin-bottom: 20px; padding: 12px; background: #f0f0f0; font-family: sans-serif; font-size: 10.5pt; }
+        .no-print button { padding: 8px 18px; font-size: 13pt; cursor: pointer; }
+        .alerte { color: #c0392b; }
+        @media print { .no-print { display: none; } body { padding: 0; } h2 { page-break-after: avoid; } }
+    </style>
+</head>
+<body>
+    <div class="no-print">
+        <button onclick="window.print()">🖨️ Imprimer / Sauvegarder en PDF</button>
+        <p>Modèle pré-rempli d'après la structure du contrat type de location (décret n° 2015-587 du 29 mai 2015)
+        pour un logement {{ 'meublé' if bien.meuble else 'vide' }} loué à titre de résidence principale.
+        <strong>Relisez-le, complétez les pointillés et joignez les annexes obligatoires.</strong>
+        Ce document ne remplace pas un conseil juridique.</p>
+        {% if not bailleur %}<p class="alerte">⚠ Renseignez vos coordonnées dans Paramètres.</p>{% endif %}
+        {% if locataire.depot_garantie and locataire.depot_garantie > plafond_depot + 0.005 %}
+        <p class="alerte">⚠ Le dépôt de garantie ({{ locataire.depot_garantie|montant }} €) dépasse le maximum légal
+        ({{ 'deux mois' if bien.meuble else 'un mois' }} de loyer hors charges, soit {{ plafond_depot|montant }} €).</p>
+        {% endif %}
+        {% if bien.dpe_classe == 'G' %}
+        <p class="alerte">⚠ Logement classé G au DPE : depuis le 1er janvier 2025, il n'est plus considéré comme décent et ne peut plus être proposé à la location (nouveau bail).</p>
+        {% endif %}
+        {% if not bien.dpe_classe or not bien.nb_pieces or not bien.periode_construction %}
+        <p>Astuce : complétez la fiche du bien (DPE, nombre de pièces, période de construction…) pour pré-remplir davantage le bail.</p>
+        {% endif %}
+    </div>
+
+    <h1>CONTRAT DE LOCATION</h1>
+    <div class="sous-titre">Logement {{ 'meublé' if bien.meuble else 'nu (vide)' }} — résidence principale<br>
+        Soumis au {{ 'titre Ier bis' if bien.meuble else 'titre Ier' }} de la loi n° 89-462 du 6 juillet 1989</div>
+
+    <h2>I. Désignation des parties</h2>
+    <p>Le présent contrat est conclu entre les soussignés :</p>
+    <h3>Le bailleur</h3>
+    {% if bailleur %}
+        <p>{{ bailleur.nom }}, {{ 'personne morale' if personne_morale else 'personne physique' }}{% if bailleur.siret %} (SIRET {{ bailleur.siret }}){% endif %},
+        demeurant {{ bailleur.adresse }}{% if bailleur.code_postal or bailleur.ville %} {{ bailleur.code_postal or '' }} {{ bailleur.ville or '' }}{% endif %}
+        {%- if bailleur.email %}, courriel : {{ bailleur.email }}{% endif %},</p>
+    {% else %}
+        <p>Nom, prénom ou dénomination : <span class="vide"></span>, demeurant <span class="vide"></span></p>
+    {% endif %}
+    <p>ci-après désigné « le bailleur » ;</p>
+    <h3>Le(s) locataire(s)</h3>
+    <p>{{ locataire.nom_civilite }}{% if locataire.email %}, courriel : {{ locataire.email }}{% endif %}{% if locataire.telephone %}, téléphone : {{ locataire.telephone }}{% endif %},</p>
+    <p>ci-après désigné(s) « le locataire ».</p>
+
+    <h2>II. Objet du contrat</h2>
+    <p>Le présent contrat a pour objet la location d'un logement ainsi déterminé :</p>
+    <h3>A. Consistance du logement</h3>
+    <table>
+        <tr><td class="lib">Localisation du logement</td><td>{{ bien.adresse }}<br>Bâtiment / étage / porte : <span class="vide"></span></td></tr>
+        <tr><td class="lib">Type d'habitat</td><td>☐ immeuble collectif &nbsp; ☐ individuel</td></tr>
+        <tr><td class="lib">Régime juridique de l'immeuble</td><td>☐ mono-propriété &nbsp; ☐ copropriété</td></tr>
+        <tr><td class="lib">Période de construction</td><td>{{ bien.periode_construction|capitalize if bien.periode_construction else '' }}<span class="{{ '' if bien.periode_construction else 'vide' }}"></span></td></tr>
+        <tr><td class="lib">Surface habitable</td><td>{% if bien.surface %}{{ bien.surface|montant }} m²{% else %}<span class="vide"></span> m²{% endif %}</td></tr>
+        <tr><td class="lib">Nombre de pièces principales</td><td>{{ bien.nb_pieces or '' }}<span class="{{ '' if bien.nb_pieces else 'vide' }}"></span></td></tr>
+        <tr><td class="lib">Autres parties et équipements du logement</td><td>{{ bien.equipements or '' }}<span class="{{ '' if bien.equipements else 'vide' }}"></span></td></tr>
+        <tr><td class="lib">Production de chauffage</td><td>{{ bien.chauffage|capitalize if bien.chauffage else '☐ individuel ☐ collectif' }}</td></tr>
+        <tr><td class="lib">Production d'eau chaude sanitaire</td><td>{{ bien.eau_chaude|capitalize if bien.eau_chaude else '☐ individuelle ☐ collective' }}</td></tr>
+        <tr><td class="lib">Classe de performance énergétique (DPE)</td><td>{{ bien.dpe_classe or '' }}<span class="{{ '' if bien.dpe_classe else 'vide' }}"></span></td></tr>
+    </table>
+    <h3>B. Destination des locaux</h3>
+    <p>Usage d'habitation, à titre de résidence principale du locataire.</p>
+    <h3>C. Locaux et équipements accessoires à usage privatif</h3>
+    <p><span class="vide"></span></p>
+    <h3>D. Locaux, parties, équipements et accessoires à usage commun</h3>
+    <p><span class="vide"></span></p>
+    <h3>E. Équipements d'accès aux technologies de l'information et de la communication</h3>
+    <p><span class="vide"></span></p>
+
+    <h2>III. Date de prise d'effet et durée du contrat</h2>
+    <p>Date de prise d'effet : <strong>{{ locataire.date_debut_bail.strftime('%d/%m/%Y') }}</strong>.</p>
+    <p>Durée du contrat : <strong>{{ duree }}</strong>{% if bien.meuble %} (9 mois si le locataire est étudiant, sans reconduction){% endif %}.
+    À défaut de congé délivré dans les conditions légales, le contrat est reconduit tacitement pour la même durée.</p>
+
+    <h2>IV. Conditions financières</h2>
+    <h3>A. Loyer</h3>
+    <p>Montant du loyer mensuel hors charges : <strong>{{ locataire.loyer_mensuel|montant }} €</strong>.</p>
+    <p>Logement situé dans une zone soumise à l'encadrement des loyers : ☐ oui ☐ non.
+    Le cas échéant : loyer de référence <span class="vide"></span> €/m², loyer de référence majoré <span class="vide"></span> €/m²,
+    complément de loyer <span class="vide"></span> €.</p>
+    <p>Montant et date de versement du dernier loyer appliqué au précédent locataire (si départ depuis moins de 18 mois) : <span class="vide"></span></p>
+    <p>Révision du loyer :
+    {% if locataire.irl_trimestre %}
+        le loyer est révisé chaque année à la date anniversaire du contrat, selon la variation de l'indice de référence des loyers (IRL)
+        publié par l'INSEE. Trimestre de référence : <strong>{{ trimestre_nom }}</strong>.
+    {% else %}
+        ☐ le loyer est révisé chaque année à la date anniversaire du contrat selon la variation de l'IRL, trimestre de référence : <span class="vide"></span>
+        &nbsp; ☐ pas de révision.
+    {% endif %}</p>
+    <h3>B. Charges récupérables</h3>
+    {% if locataire.charges %}
+    <p>{{ 'Provision sur charges ou forfait' if bien.meuble else 'Provision sur charges' }} :
+    <strong>{{ locataire.charges|montant }} € par mois</strong>{% if not bien.meuble %}, avec régularisation annuelle sur justificatifs{% endif %}.</p>
+    {% else %}
+    <p>☐ Provisions sur charges avec régularisation annuelle &nbsp; ☐ Paiement périodique sans provision{% if bien.meuble %} &nbsp; ☐ Forfait{% endif %} — montant : <span class="vide"></span> €</p>
+    {% endif %}
+    <h3>C. Modalités de paiement</h3>
+    <p>Périodicité : mensuelle, payable d'avance (à échoir), le <strong>{{ locataire.jour_paiement }}</strong> de chaque mois.
+    {%- if (locataire.jour_debut_periode or 1) != 1 %} Chaque terme court du {{ locataire.jour_debut_periode }} au {{ locataire.jour_debut_periode - 1 }} du mois suivant.{% endif %}</p>
+    <p>Montant total dû à la première échéance : <strong>{{ locataire.loyer_total|montant }} €</strong>
+    (loyer {{ locataire.loyer_mensuel|montant }} €{% if locataire.charges %} + charges {{ locataire.charges|montant }} €{% endif %}).</p>
+
+    <h2>V. Travaux</h2>
+    <p>Travaux d'amélioration ou de mise en conformité effectués depuis la fin du dernier contrat ou le dernier renouvellement : <span class="vide"></span></p>
+
+    <h2>VI. Garanties</h2>
+    <p>Dépôt de garantie : <strong>{{ (locataire.depot_garantie or 0)|montant }} €</strong>
+    (au plus {{ 'deux mois' if bien.meuble else 'un mois' }} de loyer hors charges).
+    Il est restitué dans un délai d'un mois après la remise des clés si l'état des lieux de sortie est conforme à celui d'entrée,
+    deux mois dans le cas contraire, déduction faite des sommes restant dues et justifiées.</p>
+
+    <h2>VII. Clause de solidarité</h2>
+    <p>En cas de pluralité de locataires, ceux-ci sont tenus solidairement et indivisiblement de l'exécution des obligations du présent contrat,
+    dans les limites prévues par la loi.</p>
+
+    <h2>VIII. Clause résolutoire</h2>
+    <p>Le présent contrat sera résilié de plein droit, après un commandement demeuré infructueux dans les délais légaux, en cas de défaut de paiement
+    du loyer ou des charges aux termes convenus, de non-versement du dépôt de garantie, de défaut d'assurance des risques locatifs
+    ou de troubles de voisinage constatés par une décision de justice passée en force de chose jugée.</p>
+
+    <h2>IX. Honoraires de location</h2>
+    <p>Néant : location conclue directement entre le bailleur et le locataire, sans intermédiaire.</p>
+
+    <h2>X. Autres conditions particulières</h2>
+    <p><span class="vide"></span></p>
+    <p><span class="vide"></span></p>
+
+    <h2>XI. Annexes</h2>
+    <p>Sont annexées et jointes au contrat de location les pièces suivantes :</p>
+    <ul>
+        <li>le dossier de diagnostic technique (DPE{{ ', constat de risque d\'exposition au plomb' if bien.periode_construction == 'avant 1949' }}, état des risques, diagnostics électricité et gaz le cas échéant…) ;</li>
+        <li>la notice d'information relative aux droits et obligations des locataires et des bailleurs ;</li>
+        <li>l'état des lieux d'entrée{{ ' et l\'inventaire détaillé du mobilier' if bien.meuble }} ;</li>
+        <li>le cas échéant, l'extrait du règlement de copropriété concernant la destination de l'immeuble et la jouissance des parties privatives et communes ;</li>
+        <li>le cas échéant, l'acte de cautionnement.</li>
+    </ul>
+
+    <p style="margin-top: 20px;">Fait à {{ bailleur.ville if bailleur and bailleur.ville else '……………………' }}, le ……………………, en autant d'exemplaires originaux que de parties.</p>
+
+    <div class="signatures">
+        <div>Signature du bailleur<br><small>(précédée de la mention « lu et approuvé »)</small></div>
+        <div>Signature du ou des locataires<br><small>(précédée de la mention « lu et approuvé »)</small></div>
+    </div>
+</body>
+</html>
