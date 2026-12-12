@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>État des lieux {{ 'de sortie' if type_edl == 'sortie' else "d'entrée" }} - {{ locataire.nom_complet }}</title>
+    <style>
+        @page { size: A4; margin: 14mm; }
+        body { font-family: Arial, Helvetica, sans-serif; font-size: 9.5pt; color: #000; max-width: 800px; margin: 0 auto; padding: 20px; }
+        h1 { text-align: center; font-size: 16pt; margin: 0 0 4px; }
+        .sous-titre { text-align: center; margin-bottom: 14px; }
+        h2 { font-size: 11pt; background: #e6e6e6; border: 1px solid #000; padding: 3px 6px; margin: 14px 0 0; page-break-after: avoid; }
+        table { border-collapse: collapse; width: 100%; page-break-inside: avoid; }
+        td, th { border: 1px solid #000; padding: 3px 5px; vertical-align: top; text-align: left; }
+        th { background: #f4f4f4; font-weight: bold; }
+        .c { text-align: center; width: 22px; }
+        .obs { width: 50%; }
+        .ligne { height: 18px; }
+        .deux { display: flex; gap: 10px; }
+        .deux > div { flex: 1; border: 1px solid #000; padding: 6px; }
+        .signatures { display: flex; gap: 10px; margin-top: 16px; page-break-inside: avoid; }
+        .signatures > div { flex: 1; border: 1px solid #000; padding: 6px; min-height: 90px; }
+        .legende { font-size: 8.5pt; margin-top: 4px; }
+        .no-print { margin-bottom: 16px; padding: 10px; background: #f0f0f0; font-size: 10pt; }
+        .no-print button { padding: 8px 18px; font-size: 12pt; cursor: pointer; }
+        @media print { .no-print { display: none; } body { padding: 0; } }
+    </style>
+</head>
+<body>
+    <div class="no-print">
+        <button onclick="window.print()">🖨️ Imprimer / Sauvegarder en PDF</button>
+        &nbsp; <a href="?type={{ 'entree' if type_edl == 'sortie' else 'sortie' }}">Passer à l'état des lieux {{ "d'entrée" if type_edl == 'sortie' else 'de sortie' }}</a>
+        <p>Formulaire à imprimer et à remplir contradictoirement lors de la visite (contenu prévu par le décret n° 2016-382 du 30 mars 2016).
+        Ajoutez ou barrez les lignes selon le logement. Un exemplaire signé est remis à chaque partie.</p>
+    </div>
+
+    <h1>ÉTAT DES LIEUX {{ 'DE SORTIE' if type_edl == 'sortie' else "D'ENTRÉE" }}</h1>
+    <div class="sous-titre">Établi contradictoirement le ………………………… à …………… h ……</div>
+
+    <div class="deux">
+        <div>
+            <strong>Bailleur</strong><br>
+            {% if bailleur %}{{ bailleur.nom }}<br>{{ bailleur.adresse }} {{ bailleur.code_postal or '' }} {{ bailleur.ville or '' }}
+            {% else %}……………………………………………<br>……………………………………………{% endif %}
+            <br>Représenté par : ……………………………
+        </div>
+        <div>
+            <strong>Locataire(s)</strong><br>
+            {{ locataire.nom_civilite }}<br>
+            {% if type_edl == 'sortie' %}Nouvelle adresse : ……………………………………………<br>……………………………………………
+            {% else %}{{ bien.adresse }}{% endif %}
+        </div>
+    </div>
+
+    <h2>Logement</h2>
+    <table>
+        <tr><th style="width: 30%">Adresse</th><td>{{ bien.adresse }}</td></tr>
+        <tr><th>Type</th><td>{{ 'Logement' if bien.type_bien == 'appartement' else 'Local commercial' }}{{ ' meublé' if bien.meuble }}
+            {%- if bien.nb_pieces %}, {{ bien.nb_pieces }} pièce(s) principale(s){% endif %}{% if bien.surface %}, {{ bien.surface|montant }} m²{% endif %}</td></tr>
+        <tr><th>Date d'effet du bail</th><td>{{ locataire.date_debut_bail.strftime('%d/%m/%Y') }}</td></tr>
+        {% if type_edl == 'sortie' %}
+        <tr><th>Date de l'état des lieux d'entrée</th><td>…………………………</td></tr>
+        {% endif %}
+        <tr><th>Chauffage / eau chaude</th><td>{{ bien.chauffage|capitalize if bien.chauffage else '☐ individuel ☐ collectif' }} /
+            {{ bien.eau_chaude|capitalize if bien.eau_chaude else '☐ individuelle ☐ collective' }}</td></tr>
+    </table>
+
+    <h2>Relevés des compteurs</h2>
+    <table>
+        <tr><th>Compteur</th><th>N° de compteur</th><th>Index relevé</th></tr>
+        <tr><td>Électricité (heures pleines)</td><td></td><td></td></tr>
+        <tr><td>Électricité (heures creuses)</td><td></td><td></td></tr>
+        <tr><td>Gaz</td><td></td><td></td></tr>
+        <tr><td>Eau froide</td><td></td><td></td></tr>
+        <tr><td>Eau chaude</td><td></td><td></td></tr>
+    </table>
+
+    <h2>Clés et moyens d'accès {{ 'restitués' if type_edl == 'sortie' else 'remis' }}</h2>
+    <table>
+        <tr><th>Type (porte d'entrée, boîte aux lettres, badge, garage…)</th><th class="c">Nombre</th><th>Observations</th></tr>
+        {% for i in range(4) %}<tr class="ligne"><td></td><td></td><td></td></tr>{% endfor %}
+    </table>
+
+    {% for piece in pieces %}
+    <h2>{{ piece }}</h2>
+    <table>
+        <tr><th style="width: 32%">Élément</th><th class="c">N</th><th class="c">B</th><th class="c">U</th><th class="c">M</th><th class="obs">Observations (nature, couleur, défauts…)</th></tr>
+        {% for element in elements['commun'] + elements.get(piece, []) %}
+        <tr><td>{{ element }}</td><td></td><td></td><td></td><td></td><td></td></tr>
+        {% endfor %}
+        <tr class="ligne"><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+    </table>
+    {% endfor %}
+    <p class="legende">N : neuf — B : bon état — U : état d'usage — M : mauvais état</p>
+
+    {% if bien.meuble %}
+    <h2>Inventaire du mobilier et des équipements</h2>
+    <table>
+        <tr><th>Désignation</th><th class="c">Qté</th><th class="c">N</th><th class="c">B</th><th class="c">U</th><th class="c">M</th><th class="obs">Observations</th></tr>
+        {% for i in range(12) %}<tr class="ligne"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>{% endfor %}
+    </table>
+    {% endif %}
+
+    <h2>Observations générales</h2>
+    <table><tr style="height: 70px;"><td></td></tr></table>
+
+    <p>Fait en deux exemplaires, à …………………………, le …………………………</p>
+    <div class="signatures">
+        <div>Le bailleur (ou son mandataire)<br><small>Signature précédée de « certifié exact »</small></div>
+        <div>Le(s) locataire(s)<br><small>Signature précédée de « certifié exact »</small></div>
+    </div>
+</body>
+</html>

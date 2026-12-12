@@ -55,8 +55,10 @@
                                 {% elif paiement.categorie == 'taxe_fonciere' %}
                                     <span class="badge bg-warning text-dark">Taxe fonc.</span>
                                 {% else %}
-                                    <span class="badge bg-secondary">{{ paiement.categorie }}</span>
+                                    <span class="badge bg-secondary">{{ paiement.categorie_label }}</span>
                                 {% endif %}
+                                {% if paiement.libelle %}<br><small class="text-muted">{{ paiement.libelle }}</small>{% endif %}
+                                {% if paiement.groupe %}<i class="bi bi-link-45deg text-muted" title="Fait partie d'un versement groupé"></i>{% endif %}
                             </td>
                             <td>{{ paiement.mois_concerne }}</td>
                             <td><strong class="text-success">{{ paiement.montant }} €</strong></td>

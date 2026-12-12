@@ -16,12 +16,12 @@
                     Ces informations apparaîtront sur les quittances de loyer.
                 </p>
                 
-                <form method="POST">
+                <form method="POST" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="mb-3">
                         <label for="nom" class="form-label">Nom ou raison sociale *</label>
                         <input type="text" class="form-control" id="nom" name="nom" 
-                               value="{{ bailleur.nom if bailleur else '' }}" 
+                               value="{{ (bailleur.nom or '') if bailleur else '' }}" 
                                placeholder="Ex: Jean DUPONT ou SCI IMMOBILIERE" required>
                         <small class="text-muted">Votre nom complet ou celui de votre société</small>
                     </div>
@@ -29,7 +29,7 @@
                     <div class="mb-3">
                         <label for="adresse" class="form-label">Adresse *</label>
                         <input type="text" class="form-control" id="adresse" name="adresse" 
-                               value="{{ bailleur.adresse if bailleur else '' }}" 
+                               value="{{ (bailleur.adresse or '') if bailleur else '' }}" 
                                placeholder="Ex: 12 rue de la République" required>
                     </div>
                     
@@ -37,14 +37,14 @@
                         <div class="col-md-4 mb-3">
                             <label for="code_postal" class="form-label">Code postal</label>
                             <input type="text" class="form-control" id="code_postal" name="code_postal" 
-                                   value="{{ bailleur.code_postal if bailleur else '' }}" 
+                                   value="{{ (bailleur.code_postal or '') if bailleur else '' }}" 
                                    placeholder="75001">
                         </div>
                         
                         <div class="col-md-8 mb-3">
                             <label for="ville" class="form-label">Ville</label>
                             <input type="text" class="form-control" id="ville" name="ville" 
-                                   value="{{ bailleur.ville if bailleur else '' }}" 
+                                   value="{{ (bailleur.ville or '') if bailleur else '' }}" 
                                    placeholder="Paris">
                         </div>
                     </div>
@@ -53,14 +53,14 @@
                         <div class="col-md-6 mb-3">
                             <label for="telephone" class="form-label">Téléphone</label>
                             <input type="tel" class="form-control" id="telephone" name="telephone" 
-                                   value="{{ bailleur.telephone if bailleur else '' }}" 
+                                   value="{{ (bailleur.telephone or '') if bailleur else '' }}" 
                                    placeholder="01 23 45 67 89">
                         </div>
                         
                         <div class="col-md-6 mb-3">
                             <label for="email" class="form-label">Email</label>
                             <input type="email" class="form-control" id="email" name="email" 
-                                   value="{{ bailleur.email if bailleur else '' }}" 
+                                   value="{{ (bailleur.email or '') if bailleur else '' }}" 
                                    placeholder="contact@exemple.fr">
                         </div>
                     </div>
@@ -68,11 +68,30 @@
                     <div class="mb-3">
                         <label for="siret" class="form-label">SIRET (optionnel)</label>
                         <input type="text" class="form-control" id="siret" name="siret" 
-                               value="{{ bailleur.siret if bailleur else '' }}" 
+                               value="{{ (bailleur.siret or '') if bailleur else '' }}" 
                                placeholder="123 456 789 00012">
                         <small class="text-muted">Si vous êtes une société</small>
                     </div>
                     
+                    <hr>
+
+                    <h6 class="mb-3"><i class="bi bi-pen"></i> Signature</h6>
+                    {% if bailleur and bailleur.signature %}
+                    <div class="mb-2 p-2 border rounded bg-white d-inline-block">
+                        <img src="{{ url_for('signature_bailleur') }}?v={{ range(100000)|random }}" alt="Signature" style="max-height: 90px;">
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="supprimer_signature" name="supprimer_signature" value="1">
+                        <label class="form-check-label" for="supprimer_signature">Supprimer la signature</label>
+                    </div>
+                    {% endif %}
+                    <div class="mb-3">
+                        <label for="signature" class="form-label">{{ 'Remplacer la' if bailleur and bailleur.signature else 'Ajouter une' }} image de signature</label>
+                        <input type="file" class="form-control" id="signature" name="signature" accept="image/png,image/jpeg">
+                        <small class="text-muted">PNG ou JPEG, 1 Mo maximum. Idéalement une signature scannée sur fond blanc ou transparent.
+                        Elle apparaîtra sur les quittances et les avis de révision.</small>
+                    </div>
+
                     <hr>
                     
                     <button type="submit" class="btn btn-primary">

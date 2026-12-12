@@ -80,6 +80,50 @@
                     </div>
                 </div>
                 
+                <div class="mb-3">
+                    <label for="libelle" class="form-label">Libellé sur la quittance <small class="text-muted">(optionnel)</small></label>
+                    <input type="text" class="form-control" id="libelle" name="libelle" maxlength="200"
+                           value="{{ paiement.libelle if paiement and paiement.libelle else '' }}"
+                           placeholder="Ex. : TEOM du 6/03 au 31/12/2026">
+                </div>
+
+                {% if not paiement %}
+                <!-- Autres montants inclus dans le même versement -->
+                <div class="card mb-3 border-primary-subtle">
+                    <div class="card-header bg-light">
+                        <i class="bi bi-plus-slash-minus"></i> Autres montants inclus dans ce versement
+                        <small class="text-muted">(ex. : loyer et taxe d'ordures payés en une seule fois)</small>
+                    </div>
+                    <div class="card-body">
+                        <div id="lignes-autres"></div>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="ajouter-ligne">
+                            <i class="bi bi-plus"></i> Ajouter un montant
+                        </button>
+                        <div class="mt-3 fs-5">Total du versement : <strong id="total-versement">0.00</strong> €</div>
+                    </div>
+                </div>
+                <template id="modele-ligne">
+                    <div class="row g-2 mb-2 ligne-autre">
+                        <div class="col-md-3">
+                            <select class="form-select" name="autre_categorie">
+                                {% for value, label in categories if value != 'loyer' %}
+                                <option value="{{ value }}" {{ 'selected' if value == 'ordures_menageres' }}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <input type="text" class="form-control" name="autre_libelle" maxlength="200" placeholder="Libellé (ex. : TEOM du 6/03 au 31/12/2026)">
+                        </div>
+                        <div class="col-md-2">
+                            <input type="number" step="0.01" min="0.01" class="form-control montant-autre" name="autre_montant" placeholder="Montant €" required>
+                        </div>
+                        <div class="col-md-1">
+                            <button type="button" class="btn btn-outline-danger w-100 retirer-ligne" title="Retirer"><i class="bi bi-x"></i></button>
+                        </div>
+                    </div>
+                </template>
+                {% endif %}
+
                 <!-- Info sur les catégories -->
                 <div class="alert alert-info">
                     <i class="bi bi-info-circle"></i> <strong>Types de paiements :</strong>
@@ -88,6 +132,7 @@
                         <li><strong>Eau et assainissement</strong> : Facture d'eau (généralement trimestrielle)</li>
                         <li><strong>Ordures ménagères</strong> : Taxe d'enlèvement des ordures</li>
                         <li><strong>Taxe foncière</strong> : Part locataire de la taxe foncière</li>
+                        <li><strong>Autre</strong> : tout autre montant (précisez-le dans le libellé)</li>
                     </ul>
                 </div>
                 
@@ -143,6 +188,28 @@
     document.getElementById('locataire_id').addEventListener('change', updateMontant);
     document.getElementById('categorie').addEventListener('change', updateMontant);
     
+    // Versement groupé : lignes supplémentaires et total
+    const conteneurLignes = document.getElementById('lignes-autres');
+    function majTotal() {
+        if (!conteneurLignes) return;
+        let total = parseFloat(document.getElementById('montant').value) || 0;
+        conteneurLignes.querySelectorAll('.montant-autre').forEach(function(i) { total += parseFloat(i.value) || 0; });
+        document.getElementById('total-versement').textContent = total.toFixed(2);
+    }
+    if (conteneurLignes) {
+        document.getElementById('ajouter-ligne').addEventListener('click', function() {
+            conteneurLignes.appendChild(document.getElementById('modele-ligne').content.cloneNode(true));
+        });
+        conteneurLignes.addEventListener('click', function(e) {
+            const bouton = e.target.closest('.retirer-ligne');
+            if (bouton) { bouton.closest('.ligne-autre').remove(); majTotal(); }
+        });
+        conteneurLignes.addEventListener('input', majTotal);
+        document.getElementById('montant').addEventListener('input', majTotal);
+        document.getElementById('locataire_id').addEventListener('change', majTotal);
+        document.getElementById('categorie').addEventListener('change', majTotal);
+    }
+
     // Pré-remplir la date du jour et le mois en cours seulement si on ajoute (pas en modification)
     {% if not paiement %}
     const today = new Date().toISOString().split('T')[0];

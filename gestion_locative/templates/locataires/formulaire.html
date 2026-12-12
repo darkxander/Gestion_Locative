@@ -38,13 +38,22 @@
                 <h5 class="mb-3 text-primary"><i class="bi bi-person-badge"></i> Informations personnelles</h5>
 
                 <div class="row">
-                    <div class="col-md-4 mb-3">
+                    <div class="col-md-2 mb-3">
+                        <label for="civilite" class="form-label">Civilité *</label>
+                        <select class="form-select" id="civilite" name="civilite">
+                            <option value="">…</option>
+                            <option value="mme" {{ 'selected' if locataire and locataire.civilite == 'mme' }}>Madame</option>
+                            <option value="m" {{ 'selected' if locataire and locataire.civilite == 'm' }}>Monsieur</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-3 mb-3">
                         <label for="prenom" class="form-label">Prénom *</label>
                         <input type="text" class="form-control" id="prenom" name="prenom"
                                value="{{ locataire.prenom if locataire and locataire.prenom else '' }}">
                     </div>
 
-                    <div class="col-md-4 mb-3">
+                    <div class="col-md-3 mb-3">
                         <label for="nom" class="form-label">Nom *</label>
                         <input type="text" class="form-control" id="nom" name="nom"
                                value="{{ locataire.nom if locataire else '' }}">
@@ -142,6 +151,31 @@
                         <small class="text-muted">Jour du mois (1-28)</small>
                     </div>
 
+                    <div class="col-md-3 mb-3">
+                        <label for="jour_debut_periode" class="form-label">Période de loyer</label>
+                        <select class="form-select" id="jour_debut_periode" name="jour_debut_periode">
+                            {% set jour_periode = locataire.jour_debut_periode if locataire and locataire.jour_debut_periode else 1 %}
+                            <option value="1" {{ 'selected' if jour_periode == 1 }}>Mois civil (du 1er au dernier jour)</option>
+                            {% for j in range(2, 29) %}
+                            <option value="{{ j }}" {{ 'selected' if jour_periode == j }}>Du {{ j }} au {{ j - 1 }} du mois suivant</option>
+                            {% endfor %}
+                        </select>
+                        <small class="text-muted">Pour un loyer payé « de date à date »</small>
+                    </div>
+
+                    <div class="col-md-3 mb-3">
+                        <label for="irl_trimestre" class="form-label">Indexation (IRL)</label>
+                        <select class="form-select" id="irl_trimestre" name="irl_trimestre">
+                            <option value="">Loyer non indexé</option>
+                            {% for t, nom in [(1, '1er'), (2, '2e'), (3, '3e'), (4, '4e')] %}
+                            <option value="{{ t }}" {{ 'selected' if locataire and locataire.irl_trimestre == t }}>IRL du {{ nom }} trimestre</option>
+                            {% endfor %}
+                        </select>
+                        <small class="text-muted">Trimestre de référence indiqué dans le bail</small>
+                    </div>
+                </div>
+
+                <div class="row">
                     {% if locataire %}
                     <div class="col-md-3 mb-3">
                         <label class="form-label">Statut</label>

@@ -13,6 +13,19 @@
         {% endif %}
     </h1>
     <div>
+        <div class="btn-group">
+            <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown">
+                <i class="bi bi-file-earmark-richtext"></i> Documents
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                {% if locataire.bien.type_bien == 'appartement' %}
+                <li><a class="dropdown-item" target="_blank" href="{{ url_for('generer_bail', id=locataire.id) }}"><i class="bi bi-file-earmark-text"></i> Contrat de location (bail)</a></li>
+                {% endif %}
+                <li><a class="dropdown-item" target="_blank" href="{{ url_for('generer_etat_des_lieux', id=locataire.id, type='entree') }}"><i class="bi bi-box-arrow-in-right"></i> État des lieux d'entrée</a></li>
+                <li><a class="dropdown-item" target="_blank" href="{{ url_for('generer_etat_des_lieux', id=locataire.id, type='sortie') }}"><i class="bi bi-box-arrow-right"></i> État des lieux de sortie</a></li>
+                <li><a class="dropdown-item" href="{{ url_for('reviser_loyer', id=locataire.id) }}"><i class="bi bi-graph-up-arrow"></i> Révision du loyer (IRL)</a></li>
+            </ul>
+        </div>
         <a href="{{ url_for('modifier_locataire', id=locataire.id) }}" class="btn btn-outline-primary">
             <i class="bi bi-pencil"></i> Modifier
         </a>
@@ -51,7 +64,7 @@
                     {% else %}
                     <tr>
                         <th width="40%">Nom complet</th>
-                        <td>{{ locataire.nom_complet }}</td>
+                        <td>{{ locataire.nom_civilite }}</td>
                     </tr>
                     <tr>
                         <th>Date de naissance</th>
@@ -113,7 +126,11 @@
                     </tr>
                     <tr>
                         <th>Loyer HC</th>
-                        <td>{{ locataire.loyer_mensuel }} €</td>
+                        <td>{{ "%.2f"|format(locataire.loyer_courant) }} €
+                            {% if locataire.loyer_courant != locataire.loyer_mensuel %}
+                            <small class="text-muted">({{ "%.2f"|format(locataire.loyer_mensuel) }} € après la prochaine révision)</small>
+                            {% endif %}
+                        </td>
                     </tr>
                     <tr>
                         <th>Charges</th>
@@ -131,9 +148,70 @@
                         <th>Jour de paiement</th>
                         <td>Le {{ locataire.jour_paiement }} du mois</td>
                     </tr>
+                    <tr>
+                        <th>Période de loyer</th>
+                        <td>{{ locataire.periode_libelle }}</td>
+                    </tr>
+                    <tr>
+                        <th>Indexation</th>
+                        <td>{{ 'IRL du %s trimestre'|format(['', '1er', '2e', '3e', '4e'][locataire.irl_trimestre]) if locataire.irl_trimestre else 'Non indexé' }}</td>
+                    </tr>
                 </table>
             </div>
         </div>
+    </div>
+</div>
+
+{% if request.args.get('avis') %}
+<div class="alert alert-success d-flex justify-content-between align-items-center">
+    <span><i class="bi bi-check-circle"></i> La révision est enregistrée. Vous pouvez imprimer l'avis à envoyer au locataire.</span>
+    <a href="{{ url_for('avis_revision', id=request.args.get('avis')) }}" target="_blank" class="btn btn-success btn-sm">
+        <i class="bi bi-printer"></i> Ouvrir l'avis de révision
+    </a>
+</div>
+{% endif %}
+
+<!-- Révisions du loyer -->
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-graph-up-arrow"></i> Révisions du loyer (IRL)</span>
+        <a href="{{ url_for('reviser_loyer', id=locataire.id) }}" class="btn btn-sm btn-primary">
+            <i class="bi bi-calculator"></i> Réviser le loyer
+        </a>
+    </div>
+    <div class="card-body">
+        {% if locataire.revisions %}
+        <table class="table table-sm align-middle mb-0">
+            <thead>
+                <tr><th>Date d'effet</th><th>Indice</th><th>Ancien loyer</th><th>Nouveau loyer</th><th>Variation</th><th></th></tr>
+            </thead>
+            <tbody>
+            {% for r in locataire.revisions|reverse %}
+                <tr>
+                    <td>{{ r.date_effet.strftime('%d/%m/%Y') }}</td>
+                    <td>IRL T{{ r.trimestre }} {{ r.annee_indice }} : {{ r.indice_nouveau }} / {{ r.indice_ancien }}</td>
+                    <td>{{ "%.2f"|format(r.ancien_loyer) }} €</td>
+                    <td><strong>{{ "%.2f"|format(r.nouveau_loyer) }} €</strong></td>
+                    <td>{{ "%+.2f"|format(r.variation) }} %</td>
+                    <td class="text-end">
+                        <a href="{{ url_for('avis_revision', id=r.id) }}" target="_blank" class="btn btn-sm btn-outline-info">
+                            <i class="bi bi-file-earmark-text"></i> Avis
+                        </a>
+                        {% if loop.first %}
+                        <form action="{{ url_for('supprimer_revision', id=r.id) }}" method="POST" style="display: inline;"
+                              onsubmit="return confirm('Annuler cette révision et revenir à l\'ancien loyer ?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Annuler la révision"><i class="bi bi-arrow-counterclockwise"></i></button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="text-muted mb-0">Aucune révision enregistrée.</p>
+        {% endif %}
     </div>
 </div>
 
@@ -152,6 +230,7 @@
                     <tr>
                         <th>Date du paiement</th>
                         <th>Mois concerné</th>
+                        <th>Désignation</th>
                         <th>Montant</th>
                         <th>Mode de paiement</th>
                         <th>Actions</th>
@@ -162,6 +241,7 @@
                         <tr>
                             <td>{{ paiement.date_paiement.strftime('%d/%m/%Y') }}</td>
                             <td>{{ paiement.mois_concerne }}</td>
+                            <td>{{ paiement.designation }}</td>
                             <td><strong>{{ paiement.montant }} €</strong></td>
                             <td>{{ paiement.mode_paiement or '-' }}</td>
                             <td>

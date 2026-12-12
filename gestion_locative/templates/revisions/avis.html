@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>Avis de révision du loyer - {{ locataire.nom_complet }} - {{ revision.date_effet.strftime('%d/%m/%Y') }}</title>
+    <style>
+        @page { size: A4; margin: 20mm; }
+        body { font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.5; color: #000; max-width: 750px; margin: 0 auto; padding: 20px; }
+        .expediteur { margin-bottom: 30px; }
+        .destinataire { margin-left: 55%; margin-bottom: 30px; }
+        .date { margin-left: 55%; margin-bottom: 30px; }
+        .objet { font-weight: bold; margin-bottom: 20px; }
+        table { border-collapse: collapse; width: 100%; margin: 15px 0; }
+        td, th { border: 1px solid #000; padding: 6px 10px; text-align: left; }
+        td.num, th.num { text-align: right; }
+        .total td { font-weight: bold; background: #f0f0f0; }
+        .signature { margin-left: 55%; margin-top: 30px; }
+        .signature img { max-height: 90px; max-width: 260px; display: block; margin-top: 6px; }
+        .no-print { margin-bottom: 20px; padding: 10px; background: #f0f0f0; text-align: center; font-family: sans-serif; }
+        .no-print button { padding: 10px 20px; font-size: 14pt; cursor: pointer; }
+        @media print { .no-print { display: none; } body { padding: 0; } }
+    </style>
+</head>
+<body>
+    <div class="no-print">
+        <button onclick="window.print()">🖨️ Imprimer / Sauvegarder en PDF</button>
+    </div>
+
+    <div class="expediteur">
+        {% if bailleur %}
+            <strong>{{ bailleur.nom }}</strong><br>
+            {{ bailleur.adresse }}<br>
+            {% if bailleur.code_postal or bailleur.ville %}{{ bailleur.code_postal or '' }} {{ bailleur.ville or '' }}<br>{% endif %}
+            {% if bailleur.telephone %}{{ bailleur.telephone }}<br>{% endif %}
+            {% if bailleur.email %}{{ bailleur.email }}{% endif %}
+        {% else %}
+            <span style="color:#c0392b">⚠ Renseignez vos coordonnées dans Paramètres.</span>
+        {% endif %}
+    </div>
+
+    <div class="destinataire">
+        <strong>{{ locataire.nom_civilite }}</strong><br>
+        {{ locataire.bien.adresse }}
+    </div>
+
+    <div class="date">
+        {{ bailleur.ville if bailleur and bailleur.ville else '' }}{{ ', le ' if bailleur and bailleur.ville else 'Le ' }}{{ date_generation.strftime('%d/%m/%Y') }}
+    </div>
+
+    <div class="objet">Objet : révision annuelle du loyer — {{ locataire.bien.adresse }}</div>
+
+    <p>{{ locataire.appel }},</p>
+
+    <p>
+        Conformément à la clause de révision prévue au bail
+        {%- if not locataire.est_professionnel %} et à l'article 17-1 de la loi n° 89-462 du 6 juillet 1989{% endif %},
+        le loyer est révisé chaque année en fonction de la variation de l'Indice de Référence des Loyers (IRL)
+        publié par l'INSEE.
+    </p>
+
+    <p>L'indice de référence retenu dans votre bail est celui du {{ trimestre_nom }}. Le calcul est le suivant :</p>
+
+    <table>
+        <tr><td>Loyer actuel hors charges</td><td class="num">{{ revision.ancien_loyer|montant }} €</td></tr>
+        <tr><td>IRL du {{ trimestre_nom }} {{ revision.annee_indice }}</td><td class="num">{{ revision.indice_nouveau|string|replace(".", ",") }}</td></tr>
+        <tr><td>IRL du {{ trimestre_nom }} {{ revision.annee_indice - 1 }}</td><td class="num">{{ revision.indice_ancien|string|replace(".", ",") }}</td></tr>
+        <tr><td>Calcul</td><td class="num">{{ revision.ancien_loyer|montant }} × {{ revision.indice_nouveau|string|replace(".", ",") }} ÷ {{ revision.indice_ancien|string|replace(".", ",") }}</td></tr>
+        <tr class="total"><td>Nouveau loyer hors charges</td><td class="num">{{ revision.nouveau_loyer|montant }} €</td></tr>
+    </table>
+
+    <p>
+        En conséquence, à compter du <strong>{{ revision.date_effet.strftime('%d/%m/%Y') }}</strong>, votre loyer mensuel
+        sera de <strong>{{ revision.nouveau_loyer|montant }} €</strong> hors charges
+        {%- if locataire.charges %}, auquel s'ajoute la provision pour charges inchangée de {{ locataire.charges|montant }} €,
+        soit un total mensuel de <strong>{{ (revision.nouveau_loyer + locataire.charges)|montant }} €</strong>{% endif %}.
+    </p>
+
+    <p>Je vous remercie de bien vouloir prendre en compte ce nouveau montant pour les prochaines échéances.</p>
+
+    <p>Je vous prie d'agréer, {{ locataire.appel }}, l'expression de mes salutations distinguées.</p>
+
+    <div class="signature">
+        {% if bailleur %}{{ bailleur.nom }}{% endif %}
+        {% if bailleur and bailleur.signature %}
+            <img src="{{ url_for('signature_bailleur') }}" alt="Signature">
+        {% endif %}
+    </div>
+</body>
+</html>
