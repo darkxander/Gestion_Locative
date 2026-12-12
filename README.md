@@ -1,6 +1,7 @@
 # 🏠 Gestion Locative
 
-Application web de gestion locative : biens immobiliers, locataires, paiements et quittances.
+Application web de gestion locative : biens immobiliers, locataires, paiements, quittances,
+révision des loyers (IRL), bail, état des lieux et aide à la déclaration d'impôts.
 
 ## 🚀 Installation et lancement
 
@@ -48,12 +49,28 @@ gestion-locative
 
 ## ✨ Fonctionnalités
 
-- **Biens** : appartements, locaux commerciaux
-- **Locataires** : informations, bail, historique
-- **Paiements** : loyer, eau, ordures ménagères, taxe foncière
-- **Quittances** : génération PDF imprimable
-- **Statistiques** : revenus, taux d'occupation
-- **Tableau de bord** : vue d'ensemble, alertes loyers en retard
+- **Tableau de bord** : vue d'ensemble, loyers en retard (paiements partiels et fin de bail pris en compte),
+  rappel de la déclaration d'impôts du 1er avril au 15 juin
+- **Biens** : appartements et locaux commerciaux ; location vide ou meublée, pièces, DPE,
+  période de construction, chauffage, équipements
+- **Locataires** : particuliers (avec civilité Madame / Monsieur) ou professionnels (raison sociale, SIRET) ;
+  bail, période de loyer au mois civil ou **de date à date** (ex. du 6 au 5), trimestre IRL de référence
+- **Paiements** : loyer, eau, ordures ménagères, taxe foncière, autre ; un **versement unique** peut regrouper
+  plusieurs montants (ex. loyer + TEOM) avec un libellé repris sur la quittance
+- **Quittances** : modèle type (n° du terme, loyer, charges, « Autres », période, signature) ; simple reçu en cas
+  de paiement partiel ; impression ou PDF
+- **Signature** : image de votre signature (Paramètres) ajoutée aux quittances et avis de révision
+- **Révision du loyer (IRL)** : indices récupérés automatiquement auprès de l'INSEE, calcul du nouveau loyer,
+  historique des révisions et **avis de révision** à envoyer au locataire
+- **Documents** : **bail** de logement vide ou meublé pré-rempli (structure du contrat type, décret 2015-587)
+  et **état des lieux** d'entrée / de sortie à imprimer
+- **Impôts** : aide à la déclaration des revenus locatifs (micro-foncier case 4BE, régime réel 2044,
+  meublé micro-BIC case 5ND). ⚠️ *Ce n'est pas une attestation fiscale* : vérifiez toujours les montants
+  et les cases dans la notice de l'année.
+- **Statistiques** : revenus par bien et par mois, filtre par année
+
+> Les documents juridiques (bail, état des lieux, avis) sont des modèles à relire et compléter :
+> ils ne remplacent pas un conseil juridique.
 
 ## 💾 Données
 
@@ -61,7 +78,8 @@ Les données sont stockées localement :
 - **macOS** : `~/Library/Application Support/GestionLocative/gestion_locative.db`
 - **Linux** : `~/.config/gestion_locative/gestion_locative.db`
 
-Rien n'est envoyé sur internet. Une copie de la base est faite automatiquement
+Aucune donnée n'est envoyée sur internet (seule la page de révision du loyer interroge l'API
+publique de l'INSEE pour lire les indices IRL). Une copie de la base est faite automatiquement
 à chaque démarrage dans le sous-dossier `sauvegardes/` (10 dernières conservées).
 Pour une sauvegarde externe, copiez simplement le fichier `.db`.
 
