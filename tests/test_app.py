@@ -17,7 +17,10 @@ def app(tmp_path):
     })
     init_db(app)
     with app.app_context():
-        bien = Bien.query.filter_by(type_bien='appartement').first()
+        bien = Bien(nom='Appartement', type_bien='appartement', adresse='1 rue A',
+                    charges_mensuelles=150)
+        db.session.add_all([bien, Bien(nom='Local', type_bien='local_commercial', adresse='2 rue B')])
+        db.session.flush()
         loc = Locataire(nom='Dupont', prenom='Jean', bien_id=bien.id,
                         date_debut_bail=date(2024, 1, 10), loyer_mensuel=850,
                         jour_paiement=5, actif=True)

@@ -927,27 +927,3 @@ def init_db(app):
     with app.app_context():
         db.create_all()
         _migrate_db()
-
-        if Bien.query.first() is None:
-            appartement = Bien(
-                nom="Appartement Centre-Ville",
-                type_bien="appartement",
-                adresse="12 rue de la République, 75001 Paris",
-                surface=65.0,
-                description="Appartement T3 lumineux avec balcon",
-                charges_mensuelles=150.0,
-                date_acquisition=date(2020, 1, 15)
-            )
-            local = Bien(
-                nom="Local Commercial",
-                type_bien="local_commercial",
-                adresse="45 avenue des Champs, 75008 Paris",
-                surface=120.0,
-                description="Local commercial avec vitrine, idéal commerce de proximité",
-                charges_mensuelles=200.0,
-                date_acquisition=date(2018, 6, 1)
-            )
-            db.session.add(appartement)
-            db.session.add(local)
-            db.session.commit()
-            print("Base de données initialisée avec les biens de démonstration.")
