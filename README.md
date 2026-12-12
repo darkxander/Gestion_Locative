@@ -19,6 +19,22 @@ uvx --from git+https://github.com/darkxander/Gestion_Locative gestion-locative
 La première fois, les dépendances sont téléchargées automatiquement (~30 secondes).
 Le navigateur s'ouvre ensuite automatiquement. `Ctrl+C` pour arrêter.
 
+### 🖱 App macOS à double-cliquer
+
+Depuis un clone du dépôt :
+
+```bash
+scripts/creer_app_macos.sh
+```
+
+Cela crée **« Gestion Locative.app »** dans `~/Applications` (glissez-la dans le Dock si besoin) :
+- double-clic → le serveur démarre et le navigateur s'ouvre ;
+- clic sur l'icône du Dock → rouvre la page dans le navigateur ;
+- `Cmd-Q` → arrête le serveur.
+
+L'app utilise le code du clone : après un `git pull`, elle tourne directement sur la nouvelle version.
+Journal : `~/Library/Logs/GestionLocative.log`.
+
 ## 🛠 Développement
 
 ```bash

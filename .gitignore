@@ -7,3 +7,5 @@ build/
 .DS_Store
 .claude/
 instance/
+.venv/
+uv.lock
