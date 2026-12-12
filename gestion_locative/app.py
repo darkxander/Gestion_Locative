@@ -3,14 +3,18 @@ Système de Gestion Locative
 Application Flask pour gérer la location d'un appartement et d'un local commercial
 """
 
-from flask import Flask, render_template, request, redirect, url_for, flash
+from flask import Flask, render_template, request, redirect, url_for, flash, session, abort
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.orm import joinedload
 from sqlalchemy import func
 from datetime import datetime, date
 from dateutil.relativedelta import relativedelta
 from pathlib import Path
+import calendar
+import hmac
+import re
 import secrets
+import shutil
 import sys
 import os
 
@@ -27,6 +31,16 @@ CATEGORIES_PAIEMENT = [
 
 MOIS_NOMS = ['', 'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
              'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre']
+
+CATEGORIES_VALIDES = {c for c, _ in CATEGORIES_PAIEMENT}
+
+MODES_PAIEMENT_VALIDES = {'', 'virement', 'cheque', 'especes', 'prelevement'}
+
+MOIS_REGEX = re.compile(r'^\d{4}-(0[1-9]|1[0-2])$')
+
+HOTES_AUTORISES = {'127.0.0.1', 'localhost', '[::1]'}
+
+NB_SAUVEGARDES = 10
 
 MOIS_NOMS_COURTS = ['', 'Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Jun',
                      'Jul', 'Aoû', 'Sep', 'Oct', 'Nov', 'Déc']
@@ -113,7 +127,7 @@ def _validate_locataire_data(data):
         return 'Veuillez sélectionner un bien.'
 
     # Déterminer le type de bien pour adapter la validation
-    bien = Bien.query.get(data['bien_id'])
+    bien = db.session.get(Bien, data['bien_id'])
     if not bien:
         return 'Le bien sélectionné est introuvable.'
 
@@ -166,13 +180,78 @@ def _parse_paiement_form(form):
 def _validate_paiement_data(data):
     if not data['locataire_id']:
         return 'Veuillez sélectionner un locataire.'
+    if db.session.get(Locataire, data['locataire_id']) is None:
+        return 'Le locataire sélectionné est introuvable.'
     if data['montant'] is None or data['montant'] <= 0:
         return 'Le montant doit être un nombre positif.'
     if not data['date_paiement']:
         return 'La date de paiement est obligatoire.'
     if not data['mois_concerne']:
         return 'Le mois concerné est obligatoire.'
+    if not MOIS_REGEX.match(data['mois_concerne']):
+        return 'Le mois concerné doit être au format AAAA-MM.'
+    if data['categorie'] not in CATEGORIES_VALIDES:
+        return 'Catégorie de paiement invalide.'
+    if data['mode_paiement'] not in MODES_PAIEMENT_VALIDES:
+        return 'Mode de paiement invalide.'
     return None
+
+
+def calculer_impayes(locataire, aujourd_hui=None):
+    """Liste les mois de loyer non (ou partiellement) réglés d'un locataire.
+
+    Un mois est dû à partir du début du bail jusqu'au mois courant (inclus
+    seulement si le jour de paiement est dépassé), sans dépasser la fin du bail.
+    Les paiements partiels sont pris en compte : seul le reste dû est compté.
+    Retourne une liste de tuples (mois 'AAAA-MM', montant restant dû).
+    """
+    aujourd_hui = aujourd_hui or date.today()
+    attendu = round(locataire.loyer_total, 2)
+    if attendu <= 0 or not locataire.date_debut_bail:
+        return []
+
+    payes = {}
+    for p in locataire.paiements:
+        if p.categorie == 'loyer':
+            payes[p.mois_concerne] = payes.get(p.mois_concerne, 0) + p.montant
+
+    debut = locataire.date_debut_bail
+    mois_cursor = date(debut.year, debut.month, 1)
+    mois_fin = date(aujourd_hui.year, aujourd_hui.month, 1)
+    if locataire.date_fin_bail:
+        fin_bail = date(locataire.date_fin_bail.year, locataire.date_fin_bail.month, 1)
+        mois_fin = min(mois_fin, fin_bail)
+
+    impayes = []
+    while mois_cursor <= mois_fin:
+        mois_courant = (mois_cursor.year, mois_cursor.month) == (aujourd_hui.year, aujourd_hui.month)
+        # Le mois courant n'est en retard que si le jour de paiement est passé
+        if mois_courant and aujourd_hui.day <= (locataire.jour_paiement or 1):
+            break
+        mois_str = mois_cursor.strftime('%Y-%m')
+        reste = round(attendu - payes.get(mois_str, 0), 2)
+        if reste > 0.005:
+            impayes.append((mois_str, reste))
+        mois_cursor += relativedelta(months=1)
+    return impayes
+
+
+def _sauvegarder_db(db_path, data_dir, nb=NB_SAUVEGARDES):
+    """Copie la base au démarrage et conserve les `nb` dernières sauvegardes."""
+    if not os.path.exists(db_path) or os.path.getsize(db_path) == 0:
+        return None
+    dossier = os.path.join(data_dir, 'sauvegardes')
+    os.makedirs(dossier, exist_ok=True)
+    horodatage = datetime.now().strftime('%Y%m%d-%H%M%S')
+    cible = os.path.join(dossier, f'gestion_locative-{horodatage}.db')
+    shutil.copy2(db_path, cible)
+    sauvegardes = sorted(
+        f for f in os.listdir(dossier)
+        if f.startswith('gestion_locative-') and f.endswith('.db')
+    )
+    for ancien in sauvegardes[:-nb]:
+        os.remove(os.path.join(dossier, ancien))
+    return cible
 
 
 # ==================== MODÈLES ====================
@@ -287,21 +366,77 @@ class Paiement(db.Model):
 
 # ==================== APPLICATION FACTORY ====================
 
-def create_app():
+def create_app(test_config=None):
     """Crée et configure l'application Flask."""
     template_folder = str(Path(__file__).parent / 'templates')
-    data_dir = _get_data_dir()
-    db_path = os.path.join(data_dir, 'gestion_locative.db')
 
     app = Flask(__name__, template_folder=template_folder)
     app.config['SECRET_KEY'] = secrets.token_hex(32)
-    app.config['SQLALCHEMY_DATABASE_URI'] = f'sqlite:///{db_path}'
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    app.config['SESSION_COOKIE_SAMESITE'] = 'Strict'
+    app.config['SESSION_COOKIE_HTTPONLY'] = True
+    app.config['DATA_DIR'] = None
+
+    if test_config:
+        app.config.update(test_config)
+    if not app.config.get('SQLALCHEMY_DATABASE_URI'):
+        data_dir = _get_data_dir()
+        app.config['DATA_DIR'] = data_dir
+        app.config['DB_PATH'] = os.path.join(data_dir, 'gestion_locative.db')
+        app.config['SQLALCHEMY_DATABASE_URI'] = f"sqlite:///{app.config['DB_PATH']}"
 
     db.init_app(app)
 
+    _register_security(app)
     _register_routes(app)
     return app
+
+
+def _csrf_token():
+    if '_csrf_token' not in session:
+        session['_csrf_token'] = secrets.token_urlsafe(32)
+    return session['_csrf_token']
+
+
+def _register_security(app):
+    """Protections pour une application web locale sans authentification.
+
+    - Host autorisé uniquement (anti DNS-rebinding : un site tiers ne peut pas
+      lire les données en se faisant passer pour 127.0.0.1).
+    - Jeton CSRF sur tous les POST (un site tiers ne peut pas supprimer ou
+      modifier des données via un formulaire caché).
+    - En-têtes anti-clickjacking / sniffing.
+    """
+    app.jinja_env.globals['csrf_token'] = _csrf_token
+
+    @app.before_request
+    def _verifier_requete():
+        if _hote_sans_port(request.host or '') not in HOTES_AUTORISES:
+            abort(400)
+        if request.method == 'POST' and not app.config.get('CSRF_DISABLED'):
+            attendu = session.get('_csrf_token')
+            recu = request.form.get('csrf_token', '')
+            if not attendu or not hmac.compare_digest(attendu, recu):
+                flash('Session expirée ou requête invalide, veuillez réessayer.', 'danger')
+                return redirect(request.referrer if _referrer_local() else url_for('index'))
+
+    @app.after_request
+    def _entetes_securite(response):
+        response.headers.setdefault('X-Frame-Options', 'DENY')
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('Referrer-Policy', 'no-referrer')
+        return response
+
+
+def _hote_sans_port(host):
+    if host.startswith('['):
+        return host.split(']')[0] + ']'
+    return host.rsplit(':', 1)[0]
+
+
+def _referrer_local():
+    ref = request.referrer or ''
+    return ref.startswith(request.host_url)
 
 
 def _register_routes(app):
@@ -327,33 +462,13 @@ def _register_routes(app):
         aujourd_hui = date.today()
         loyers_en_retard = []
         for loc in locataires_actifs:
-            # Mois avec un paiement de loyer
-            mois_payes = set(
-                p.mois_concerne for p in loc.paiements
-                if p.categorie == 'loyer'
-            )
-
-            # Période : du début du bail jusqu'au mois actuel
-            debut = loc.date_debut_bail
-            mois_cursor = date(debut.year, debut.month, 1)
-            mois_fin = date(aujourd_hui.year, aujourd_hui.month, 1)
-
-            mois_impayes = []
-            while mois_cursor <= mois_fin:
-                mois_str = mois_cursor.strftime('%Y-%m')
-                # Le mois courant n'est en retard que si le jour de paiement est passé
-                if mois_cursor == mois_fin and aujourd_hui.day <= loc.jour_paiement:
-                    break
-                if mois_str not in mois_payes:
-                    mois_impayes.append(mois_str)
-                mois_cursor += relativedelta(months=1)
-
-            if mois_impayes:
+            impayes = calculer_impayes(loc, aujourd_hui)
+            if impayes:
                 loyers_en_retard.append({
                     'locataire': loc,
-                    'nb_mois': len(mois_impayes),
-                    'montant_du': len(mois_impayes) * loc.loyer_total,
-                    'mois_impayes': mois_impayes,
+                    'nb_mois': len(impayes),
+                    'montant_du': round(sum(reste for _, reste in impayes), 2),
+                    'mois_impayes': [m for m, _ in impayes],
                 })
 
         # Trier : les plus en retard en premier
@@ -401,12 +516,12 @@ def _register_routes(app):
 
     @app.route('/biens/<int:id>')
     def detail_bien(id):
-        bien = Bien.query.get_or_404(id)
+        bien = db.get_or_404(Bien, id)
         return render_template('biens/detail.html', bien=bien)
 
     @app.route('/biens/<int:id>/modifier', methods=['GET', 'POST'])
     def modifier_bien(id):
-        bien = Bien.query.get_or_404(id)
+        bien = db.get_or_404(Bien, id)
         if request.method == 'POST':
             data = _parse_bien_form(request.form)
             if not data['nom']:
@@ -432,7 +547,11 @@ def _register_routes(app):
 
     @app.route('/biens/<int:id>/supprimer', methods=['POST'])
     def supprimer_bien(id):
-        bien = Bien.query.get_or_404(id)
+        bien = db.get_or_404(Bien, id)
+        if bien.locataires:
+            flash("Impossible de supprimer un bien qui a des locataires (et donc un historique "
+                  "de paiements). Supprimez ou réaffectez d'abord ses locataires.", 'danger')
+            return redirect(url_for('detail_bien', id=id))
         try:
             db.session.delete(bien)
             db.session.commit()
@@ -472,13 +591,13 @@ def _register_routes(app):
 
     @app.route('/locataires/<int:id>')
     def detail_locataire(id):
-        locataire = Locataire.query.get_or_404(id)
+        locataire = db.get_or_404(Locataire, id)
         paiements = Paiement.query.filter_by(locataire_id=id).order_by(Paiement.date_paiement.desc()).all()
         return render_template('locataires/detail.html', locataire=locataire, paiements=paiements)
 
     @app.route('/locataires/<int:id>/modifier', methods=['GET', 'POST'])
     def modifier_locataire(id):
-        locataire = Locataire.query.get_or_404(id)
+        locataire = db.get_or_404(Locataire, id)
         biens = Bien.query.all()
         if request.method == 'POST':
             data = _parse_locataire_form(request.form)
@@ -501,7 +620,12 @@ def _register_routes(app):
 
     @app.route('/locataires/<int:id>/supprimer', methods=['POST'])
     def supprimer_locataire(id):
-        locataire = Locataire.query.get_or_404(id)
+        locataire = db.get_or_404(Locataire, id)
+        if locataire.paiements and request.form.get('confirmer_paiements') != 'oui':
+            flash(f"Ce locataire a {len(locataire.paiements)} paiement(s) enregistré(s). "
+                  "Pour conserver l'historique, décochez plutôt « Locataire actif ». "
+                  "Cochez la case de confirmation pour supprimer quand même.", 'warning')
+            return redirect(url_for('detail_locataire', id=id))
         try:
             db.session.delete(locataire)
             db.session.commit()
@@ -541,8 +665,10 @@ def _register_routes(app):
 
     @app.route('/paiements/<int:id>/modifier', methods=['GET', 'POST'])
     def modifier_paiement(id):
-        paiement = Paiement.query.get_or_404(id)
-        locataires = Locataire.query.filter_by(actif=True).all()
+        paiement = db.get_or_404(Paiement, id)
+        locataires = Locataire.query.filter(
+            (Locataire.actif.is_(True)) | (Locataire.id == paiement.locataire_id)
+        ).all()
         if request.method == 'POST':
             data = _parse_paiement_form(request.form)
             erreur = _validate_paiement_data(data)
@@ -563,7 +689,7 @@ def _register_routes(app):
 
     @app.route('/paiements/<int:id>/supprimer', methods=['POST'])
     def supprimer_paiement(id):
-        paiement = Paiement.query.get_or_404(id)
+        paiement = db.get_or_404(Paiement, id)
         try:
             db.session.delete(paiement)
             db.session.commit()
@@ -583,7 +709,7 @@ def _register_routes(app):
 
     @app.route('/quittances/generer/<int:locataire_id>/<mois>')
     def generer_quittance(locataire_id, mois):
-        locataire = Locataire.query.get_or_404(locataire_id)
+        locataire = db.get_or_404(Locataire, locataire_id)
 
         try:
             parts = mois.split('-')
@@ -607,8 +733,13 @@ def _register_routes(app):
                 paiements_par_categorie[p.categorie] = []
             paiements_par_categorie[p.categorie].append(p)
 
-        total_paiements = sum(p.montant for p in paiements)
+        total_paiements = round(sum(p.montant for p in paiements), 2)
+        total_loyer = round(sum(p.montant for p in paiements if p.categorie == 'loyer'), 2)
         mois_nom = MOIS_NOMS[mois_num]
+        dernier_jour = calendar.monthrange(int(annee), mois_num)[1]
+        # Une quittance n'est due que pour un loyer intégralement réglé ;
+        # sinon il s'agit d'un simple reçu (art. 21 loi n° 89-462).
+        paiement_complet = total_loyer + 0.005 >= round(locataire.loyer_total, 2)
 
         return render_template('quittances/quittance.html',
                              locataire=locataire,
@@ -620,6 +751,9 @@ def _register_routes(app):
                              mois=mois,
                              mois_nom=mois_nom,
                              annee=annee,
+                             dernier_jour=dernier_jour,
+                             total_loyer=total_loyer,
+                             paiement_complet=paiement_complet,
                              date_generation=date.today())
 
     # ==================== ROUTES PARAMÈTRES ====================
@@ -668,13 +802,15 @@ def _register_routes(app):
 
         # Année sélectionnée (défaut = année courante)
         annee = _safe_int(request.args.get('annee'), date_courante.year)
+        if not 1900 <= annee <= 2200:
+            annee = date_courante.year
 
         # Années disponibles (celles qui ont des paiements + année courante)
         annees_db = db.session.query(
             func.distinct(func.substr(Paiement.mois_concerne, 1, 4))
         ).all()
         annees_disponibles = sorted(set(
-            [int(a[0]) for a in annees_db if a[0]] + [date_courante.year]
+            [int(a[0]) for a in annees_db if a[0] and a[0].isdigit()] + [date_courante.year]
         ), reverse=True)
 
         # Revenus par bien et par mois pour l'année sélectionnée
@@ -779,6 +915,15 @@ def _migrate_db():
 
 def init_db(app):
     """Initialise la base de données."""
+    db_path = app.config.get('DB_PATH')
+    if db_path and app.config.get('DATA_DIR'):
+        try:
+            cible = _sauvegarder_db(db_path, app.config['DATA_DIR'])
+            if cible:
+                print(f"Sauvegarde de la base : {cible}")
+        except OSError as exc:
+            print(f"Attention : sauvegarde impossible ({exc})")
+
     with app.app_context():
         db.create_all()
         _migrate_db()
