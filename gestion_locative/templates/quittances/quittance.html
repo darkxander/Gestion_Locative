@@ -175,7 +175,7 @@
     </div>
 
     <div class="header">
-        <h1>QUITTANCE DE LOYER ET CHARGES</h1>
+        <h1>{% if paiement_complet %}QUITTANCE DE LOYER ET CHARGES{% else %}REÇU DE PAIEMENT PARTIEL{% endif %}</h1>
         <h2>{{ mois_nom }} {{ annee }}</h2>
     </div>
     
@@ -291,13 +291,15 @@
     </div>
     
     <p style="text-align: justify;">
-        Je soussigné(e), propriétaire du logement désigné ci-dessus, déclare avoir reçu de 
+        Je soussigné(e), bailleur du bien désigné ci-dessus, déclare avoir reçu de 
         <strong>{{ locataire.nom_complet }}</strong> la somme de 
         <strong>{{ "%.2f"|format(total_paiements) }} euros</strong>
         au titre du paiement du loyer et des charges pour la période du 
         <strong>1er {{ mois_nom }} {{ annee }}</strong> au 
-        <strong>{% if mois_nom in ['Janvier', 'Mars', 'Mai', 'Juillet', 'Août', 'Octobre', 'Décembre'] %}31{% elif mois_nom == 'Février' %}28{% else %}30{% endif %} {{ mois_nom }} {{ annee }}</strong>,
-        et lui en donne quittance, sous réserve de tous mes droits.
+        <strong>{{ dernier_jour }} {{ mois_nom }} {{ annee }}</strong>,
+        {% if paiement_complet %}et lui en donne quittance, sous réserve de tous mes droits.{% else %}à titre de paiement partiel.
+        Le présent document constitue un simple reçu et ne vaut pas quittance : il reste dû
+        <strong>{{ "%.2f"|format([locataire.loyer_total - total_loyer, 0]|max) }} euros</strong> au titre du loyer et des charges de cette période.{% endif %}
     </p>
     
     <div class="signature-section">
@@ -315,8 +317,10 @@
     </div>
     
     <div class="footer">
+        {% if paiement_complet %}
         <p><em>Cette quittance annule tous les reçus qui auraient pu être établis précédemment en cas de paiement partiel du montant ci-dessus.</em></p>
-        <p><em>Document à conserver sans limitation de durée (article 7-1 de la loi du 6 juillet 1989).</em></p>
+        {% endif %}
+        <p><em>Document à conserver au moins 3 ans (délai de prescription des loyers et charges).</em></p>
     </div>
 </body>
 </html>

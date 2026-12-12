@@ -121,7 +121,7 @@
 <script>
     // Sélecteur d'année → recharge la page
     document.getElementById('selectAnnee').addEventListener('change', function() {
-        window.location.href = '{{ url_for("statistiques") }}?annee=' + this.value;
+        window.location.href = {{ url_for("statistiques")|tojson }} + '?annee=' + encodeURIComponent(this.value);
     });
 
     // Palette de couleurs par bien
@@ -135,8 +135,8 @@
     ];
 
     // Labels des mois
-    var moisLabels = [{% for l in mois_labels %}'{{ l }}'{% if not loop.last %}, {% endif %}{% endfor %}];
-    var moisKeys = [{% for k in mois_keys %}'{{ k }}'{% if not loop.last %}, {% endif %}{% endfor %}];
+    var moisLabels = {{ mois_labels|tojson }};
+    var moisKeys = {{ mois_keys|tojson }};
 
     // Un dataset par bien
     var datasets = [];
@@ -149,7 +149,7 @@
             data.push(revenusBien[moisKeys[i]] || 0);
         }
         datasets.push({
-            label: '{{ bien.nom }}',
+            label: {{ bien.nom|tojson }},
             data: data,
             backgroundColor: COULEURS[idx].bg,
             borderColor: COULEURS[idx].border,

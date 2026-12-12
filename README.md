@@ -43,12 +43,24 @@ Les données sont stockées localement :
 - **macOS** : `~/Library/Application Support/GestionLocative/gestion_locative.db`
 - **Linux** : `~/.config/gestion_locative/gestion_locative.db`
 
-Rien n'est envoyé sur internet. Pour sauvegarder, copiez simplement ce fichier.
+Rien n'est envoyé sur internet. Une copie de la base est faite automatiquement
+à chaque démarrage dans le sous-dossier `sauvegardes/` (10 dernières conservées).
+Pour une sauvegarde externe, copiez simplement le fichier `.db`.
 
 ## 📝 Notes
 
-- Fonctionne **entièrement en local**, aucune connexion internet requise après installation
+- Fonctionne **en local** : les données ne quittent pas la machine. L'interface
+  (Bootstrap, Chart.js) est chargée depuis un CDN, une connexion internet est donc
+  nécessaire pour l'affichage.
+- Seules les requêtes adressées à `127.0.0.1`/`localhost` sont acceptées et tous les
+  formulaires sont protégés par un jeton CSRF.
 - Compatible macOS et Linux
+
+## 🧪 Tests
+
+```bash
+uv run --with pytest pytest -q
+```
 
 ---
 

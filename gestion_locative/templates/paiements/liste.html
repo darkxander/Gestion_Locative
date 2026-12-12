@@ -84,6 +84,7 @@
                                 </a>
                                 <form action="{{ url_for('supprimer_paiement', id=paiement.id) }}" method="POST"
                                       style="display: inline;" onsubmit="return confirm(&quot;Voulez-vous vraiment supprimer ce paiement de {{ paiement.montant }} &euro; du {{ paiement.date_paiement.strftime('%d/%m/%Y') }} ? Cette action est irr\u00e9versible.&quot;);">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="btn btn-sm btn-outline-danger" title="Supprimer">
                                         <i class="bi bi-trash"></i>
                                     </button>
